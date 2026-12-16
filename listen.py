@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 import tomllib
 from collections.abc import AsyncIterator
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import edge_tts
-from aiohttp import ClientError, ClientSession, ClientTimeout
+from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout
 from edge_tts.exceptions import EdgeTTSException
 from websockets.asyncio.client import ClientConnection, unix_connect
 from websockets.asyncio.server import ServerConnection, broadcast, serve
@@ -579,8 +580,8 @@ PROMPT = (
 )
 
 
-async def _rewrite(text: str) -> str:
-    """通过当前 CPA 的 Responses 接口改写本条回答，不创建 Codex 会话。"""
+async def _rewrite(text: str) -> tuple[str, str]:
+    """返回口语稿和可公开的失败原因。只取 CPA 状态码，不转发上游的错误正文。"""
     home = Path.home() / ".codex"
     config = tomllib.loads((home / "config.toml").read_text())
     provider = config["model_providers"][config["model_provider"]]
@@ -607,38 +608,67 @@ async def _rewrite(text: str) -> str:
         ) as response,
     ):
         response.raise_for_status()
-        result = await response.json()
+        try:
+            result = await response.json()
+        except ValueError:
+            return "", f"CPA 返回的 JSON 无效（HTTP {response.status}）"
 
-    # 不朗读截断的改写、推理内容或工具输出，空结果沿用原文回退逻辑。
-    if result["status"] != "completed":
-        return ""
-    parts = [
-        part["text"]
-        for item in result["output"]
-        if item["type"] == "message" and item["role"] == "assistant"
-        for part in item["content"]
-        if part["type"] == "output_text"
-    ]
-    return _spoken_text(" ".join(parts))
+    # 不朗读截断的改写、推理内容或工具输出。
+    try:
+        if result["status"] != "completed":
+            state = "改写失败" if result["status"] == "failed" else "返回未完成"
+            return "", f"CPA {state}（HTTP {response.status}）"
+        parts = [
+            part["text"]
+            for item in result["output"]
+            if item["type"] == "message" and item["role"] == "assistant"
+            for part in item["content"]
+            if part["type"] == "output_text"
+        ]
+        script = _spoken_text(" ".join(parts))
+    except (KeyError, TypeError):
+        return "", f"CPA 返回格式异常（HTTP {response.status}）"
+    if not script:
+        return "", f"CPA 没有可朗读的正文（HTTP {response.status}）"
+    return script, ""
 
 
-async def _prepare_script(browser: ServerConnection, text: str) -> str:
-    """停止或跳过时取消改写。改写失败时由播放端提示并使用原文。"""
+async def _prepare_script(browser: ServerConnection, text: str) -> tuple[str, str]:
+    """仅记录实际失败。用户停止或跳过时取消改写，不记为超时。"""
+    started = time.monotonic()
     rewrite = asyncio.create_task(_rewrite(text))
     closed = asyncio.create_task(browser.wait_closed())
     try:
         await asyncio.wait((rewrite, closed), return_when=asyncio.FIRST_COMPLETED)
         if closed.done():
-            return ""
-        return rewrite.result()
+            return "", ""
+        script, reason = rewrite.result()
+        if script:
+            return script, ""
+    except TimeoutError:
+        reason = f"CPA 改写超时（{CONFIG['smart']['timeout']} 秒）"
+    except ClientResponseError as exc:
+        reason = (
+            f"CPA 请求失败（HTTP {exc.status}）"
+            if exc.status >= 400
+            else f"CPA 响应格式异常（HTTP {exc.status}）"
+        )
     except (ClientError, OSError, ValueError, KeyError, TypeError) as exc:
-        # 只记录错误类别，不把回答或服务地址写入播放器日志。
-        print(f"口语化失败，{type(exc).__name__}", flush=True)
-        return ""
+        reason = f"智能改写失败（{type(exc).__name__}）"
     finally:
         closed.cancel()
         rewrite.cancel()
         await asyncio.gather(closed, rewrite, return_exceptions=True)
+
+    # systemd 仅收集标准错误，WSL 后台脚本会将它追加到本机日志。
+    elapsed = round((time.monotonic() - started) * 1000)
+    print(
+        f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} 口语化失败 "
+        f"port={CONFIG['server']['port']} elapsed_ms={elapsed} {reason}",
+        file=sys.stderr,
+        flush=True,
+    )
+    return "", reason
 
 
 async def _speak(browser: ServerConnection, playable: Playable) -> None:
@@ -690,9 +720,10 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
         if key not in playable or not text:
             await browser.close(1008, "Answer changed")
             return
+        reason = ""
         if smart:
             if not answer.script:
-                answer.script = await _prepare_script(browser, text)
+                answer.script, reason = await _prepare_script(browser, text)
             if browser.close_code is not None:
                 return
             if key not in playable:
@@ -711,6 +742,7 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
                 json.dumps(
                     {
                         "fallback": smart and not answer.script,
+                        **({"reason": reason} if reason else {}),
                         "text": text if voice == "local" else "",
                     },
                     ensure_ascii=False,

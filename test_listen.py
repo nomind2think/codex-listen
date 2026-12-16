@@ -5,7 +5,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -343,7 +343,7 @@ class ResponsesTest(unittest.IsolatedAsyncioTestCase):
                 },
             ],
         }
-        self.assertEqual(await listen._rewrite("测试正文"), "已完成。 尚未部署。")
+        self.assertEqual(await listen._rewrite("测试正文"), ("已完成。 尚未部署。", ""))
         self.assertEqual(self.authorization, "Bearer test-key")
         self.assertEqual(
             self.payload,
@@ -378,15 +378,34 @@ class ResponsesTest(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         }
-        self.assertEqual(await listen._rewrite("原文"), "")
-        self.status = 503
-        self.result = {"error": "网关错误"}
+
         browser = AsyncMock()
         browser.wait_closed.side_effect = asyncio.Event().wait
-        with redirect_stdout(io.StringIO()) as log:
-            self.assertEqual(await listen._prepare_script(browser, "原文"), "")
-        self.assertNotIn("test-key", log.getvalue())
-        self.assertNotIn("网关错误", log.getvalue())
+        for status, result, expected in [
+            (200, self.result, "返回未完成"),
+            (200, {"status": "completed", "output": []}, "没有可朗读的正文"),
+            (503, {"error": "网关错误"}, "HTTP 503"),
+            (429, {"error": "网关错误"}, "HTTP 429"),
+        ]:
+            self.status, self.result = status, result
+            with self.subTest(expected=expected), redirect_stderr(io.StringIO()) as log:
+                script, reason = await listen._prepare_script(browser, "私有文本")
+                self.assertEqual(script, "")
+                self.assertIn(expected, reason)
+                line = log.getvalue()
+                self.assertIn(reason, line)
+                self.assertIn(f"HTTP {status}", line)
+                self.assertIn("elapsed_ms=", line)
+                self.assertIn("port=", line)
+                self.assertEqual(len(line.splitlines()), 1)
+                for private in [
+                    "私有文本",
+                    "网关错误",
+                    "截断文本",
+                    "test-key",
+                    "127.0.0.1",
+                ]:
+                    self.assertNotIn(private, line)
 
 
 class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
@@ -403,7 +422,7 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(listen, "_codex"),
             patch.object(listen, "_latest", return_value=("completed", "a", "原回答")),
-            patch.object(listen, "_rewrite", return_value="口语稿") as rewrite,
+            patch.object(listen, "_rewrite", return_value=("口语稿", "")) as rewrite,
             patch.object(listen.edge_tts, "Communicate") as tts,
         ):
             tts.return_value.stream.side_effect = audio
@@ -437,13 +456,14 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
             patch.object(listen, "_codex"),
             patch.object(listen, "_latest", return_value=("completed", "a", "原回答")),
             patch.object(listen, "_rewrite", side_effect=TimeoutError),
-            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()) as log,
         ):
             await listen._speak(browser, {"key": answer})
         self.assertEqual(
             json.loads(browser.send.await_args.args[0]),
-            {"fallback": True, "text": "原回答"},
+            {"fallback": True, "text": "原回答", "reason": "CPA 改写超时（25 秒）"},
         )
+        self.assertIn("CPA 改写超时（25 秒）", log.getvalue())
         self.assertFalse(answer.script)
 
     async def test_failed_rewrite_can_skip_instead_of_sending_original(self):
@@ -454,7 +474,7 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
             patch.dict(listen.CONFIG["smart"], fallback=False),
             patch.object(listen, "_codex"),
             patch.object(listen, "_latest", return_value=("completed", "a", "原回答")),
-            patch.object(listen, "_prepare_script", return_value=""),
+            patch.object(listen, "_prepare_script", return_value=("", "HTTP 503")),
             patch.object(listen.edge_tts, "Communicate") as tts,
         ):
             await listen._speak(browser, {"key": listen._Answer("thread", "a", False)})

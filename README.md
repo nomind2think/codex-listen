@@ -93,6 +93,24 @@ uv run --offline --script listen.py --check-config
 4. 智能朗读读取本机 `~/.codex/config.toml` 的 `model`、`model_provider`、对应提供方的 `base_url` 和 `~/.codex/auth.json` 的 `OPENAI_API_KEY`。它将待朗读正文发到配置的 Responses 接口，会消耗模型额度。`smart.model` 可单独指定改写模型，`smart.fallback = false` 可在改写失败时跳过该条。选「直接朗读原文」可跳过改写。
 5. 选 Edge 音色时，朗读文本发给微软合成。项目名和会话名默认不读，启用 `voice.announce_project` 或 `voice.announce_session` 后，对应名称会在改写完成后加入朗读文本。只用本机中文语音和直接朗读可以避免这两项外发。与公网 CPA 对话仍需联网。
 
+### 排查智能朗读回退
+
+在运行播放器的机器上查看最近 20 条改写失败记录。通过 SSH 隧道听 dev 时查 dev，本机 WSL 独立播放时查 WSL。两台机器的日志各自保存。
+
+无 systemd 的 WSL 使用后台脚本时执行
+
+```bash
+grep '口语化失败' ~/codex-listen.log | tail -n 20
+```
+
+dev 或使用 systemd 用户服务的 WSL 执行
+
+```bash
+journalctl --user -u codex-listen.service -g '口语化失败' -n 20 --no-pager
+```
+
+手动在前台运行时查看启动终端。记录包含时间、播放器端口、耗时（`elapsed_ms`）和失败原因。收到 HTTP 响应时，状态码可帮助区分限流、服务端错误和请求成功但缺少正文等情况。超时表示未在 `smart.timeout` 内完成改写。手动停止或跳过不记为失败。排查时只需提供相关失败行，请勿分享完整日志或书签。
+
 ## 听书
 
 用原来的书签打开「听书」，点「导入电子书」，选择 EPUB 或 TXT。导入后可以看目录、点击正文定位、调整音色和倍速。点「播放」后逐段高亮、自动翻章，直到暂停或读完。刷新后保留上次的段落，点「继续播放」恢复。要把听书设为首页，可以设置 `ui.default_view = "books"`。

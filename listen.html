@@ -336,7 +336,7 @@
       if (current !== playback) return;
       if (typeof event.data !== 'string') return receive(event.data);
       const data = JSON.parse(event.data);
-      if (data.fallback) $('notice').textContent = '口语化失败或超时，本次改读原文。';
+      if (data.fallback) $('notice').textContent = (data.reason || '口语化失败') + '，本次改读原文。';
       if (voice === 'local') receive(data.text);
       else message.textContent = '正在合成 Edge 语音…';
     };
