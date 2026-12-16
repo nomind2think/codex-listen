@@ -718,6 +718,26 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
             )
             if voice == "local":
                 return
+    await _edge_audio(browser, voice, text)
+
+
+async def _book_speech(browser: ServerConnection) -> None:
+    """已认证的书籍连接每次只合成一段原文，不读取 Codex 会话，也不经过改写。"""
+    request = await asyncio.wait_for(browser.recv(), timeout=5)
+    if isinstance(request, str):
+        voice, _, text = request.partition(" ")
+        if (
+            voice in settings.CHOICES["voice.speaker"]
+            and text.strip()
+            and len(text) <= 240
+        ):
+            await _edge_audio(browser, voice, text)
+            return
+    await browser.close(1008, "Invalid book paragraph")
+
+
+async def _edge_audio(browser: ServerConnection, voice: str, text: str) -> None:
+    """将已校验的音色和正文交给 Edge，边合成边发送音频块。"""
     tts = edge_tts.Communicate(
         text,
         voice=f"zh-CN-{voice}Neural",
@@ -785,11 +805,14 @@ async def main() -> None:
     page = Path(__file__).with_name("listen.html").read_text(encoding="utf-8")
     markdown = ""
     if chat_enabled:
-        chat = Path(__file__).with_name("chat.html").read_text(encoding="utf-8")
-        page = page.replace("<!--CHAT-->", chat)
-        markdown = (Path(__file__).parent / "vendor/markdown-it.min.js").read_text(
-            encoding="utf-8"
+        root = Path(__file__).parent
+        chat = (root / "chat.html").read_text(encoding="utf-8")
+        books = (root / "books.html").read_text(encoding="utf-8")
+        parser_js = (root / "epub.js").read_text(encoding="utf-8")
+        page = page.replace(
+            "<!--CHAT-->", books.replace("{{book_parser}}", parser_js) + chat
         )
+        markdown = (root / "vendor/markdown-it.min.js").read_text(encoding="utf-8")
     page = page.replace("{{preferences}}", settings.for_browser(CONFIG))
     # 版本只取已载入的前端内容。编辑中的文件和同版服务重启都不应触发刷新。
     page_version = hashlib.sha256((page + markdown).encode()).hexdigest()
@@ -798,7 +821,7 @@ async def main() -> None:
     def route(conn: ServerConnection, request: Request) -> Response | None:
         if request.path in ("/stream", "/speech"):
             return None
-        if request.path in ("/chat/ws", "/chat/stream") and chat_enabled:
+        if request.path in ("/chat/ws", "/chat/stream", "/book") and chat_enabled:
             return None
         if request.path == "/markdown-it.min.js" and chat_enabled:
             response = conn.respond(200, markdown)
@@ -837,10 +860,15 @@ async def main() -> None:
                 return
             if path == "/chat/ws":
                 await _chat(browser, playable, voice)
+            elif path == "/book":
+                await _book_speech(browser)
             elif path == "/speech":
                 await _speak(browser, playable)
             else:
                 selected = await asyncio.wait_for(browser.recv(), timeout=5)
+                # 独立于 Codex 的连接状态，认证后即可打开本地书架。
+                if chat_enabled:
+                    await browser.send('{"authenticated":true}')
                 await _stream(
                     browser, selected or default_thread, playable, voice, page_version
                 )

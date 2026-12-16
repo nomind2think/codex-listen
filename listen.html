@@ -163,7 +163,7 @@
   let voice = saved.voice || (audioDefaults.engine === 'local' ? '' : audioDefaults.speaker);
   speed.value = saved.speed || String(audioDefaults.speed);
   smart.value = saved.smart || (audioDefaults.smart ? 'smart' : 'plain');
-  let waiting = [], active, socket;
+  let waiting = [], active, socket, books, authenticated = false;
   let voices = [], online = false, latest, playback = 0, closeAudio, edgePlayer;
   const isEdge = () => select.selectedOptions[0]?.parentNode === $('edge');
 
@@ -195,7 +195,7 @@
   function takeOver() {
     tabs.postMessage('mute');
   }
-  tabs.onmessage = () => mute();
+  tabs.onmessage = () => { books?.pause(); mute(); };
 
   const heights = [4,6,8,5,9,14,9,5,10,22,15,9,18,33,24,16,12,22,36,54,44,28,18,24,48,68,50,31,18,13,24,40,58,44,30,13,18,29,19,10,8,15,21,14,6,10,5,8,4];
   heights.forEach((height,i) => {
@@ -263,7 +263,7 @@
   }
   function stop() {
     playback++;
-    synth?.cancel();
+    if (!$('stop').disabled) synth?.cancel();
     closeAudio?.();
     closeAudio = null;
     edgePlayer = null;
@@ -306,6 +306,7 @@
     remember('listening', listening);
   }
   select.onchange = () => {
+    books?.changeVoice();
     voice = select.value;
     remember('voice', voice);
     stop();
@@ -386,6 +387,7 @@
     player.play().catch(failed);
   }
   function speak(answer) {
+    books?.interrupt();
     stop();
     active = answer;
     const current = playback;
@@ -460,7 +462,7 @@
     controls();
     playNext();
   };
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') stopListening(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { books?.pause(); stopListening(); } });
   synth?.addEventListener('voiceschanged', loadVoices);
   loadVoices();
 
@@ -491,6 +493,11 @@
     ws.onmessage = event => {
       if (socket !== ws) return;
       const data = JSON.parse(event.data);
+      if (data.authenticated) {
+        authenticated = true;
+        books?.open();
+        return;
+      }
       if (data.stopThread) return stopThread(data.stopThread);
       if (data.choices) {
         if (defaults.auto_refresh && data.version !== pageVersion) {
@@ -565,7 +572,12 @@
       $('state').textContent = '未连接';
       message.textContent = event.code === 1008 ? '播放链接已失效' : '连接已断开';
       $('hint').textContent = event.code === 1008 ? '请用带密钥的完整书签打开。' : '请检查 SSH 隧道并重新连接。';
-      if (event.code === 1008) auto.hidden = true;
+      if (event.code === 1008) {
+        authenticated = false;
+        books?.pause();
+        auto.hidden = true;
+        controls();
+      }
       else {
         $('hint').textContent = listening ? '正在自动重连，连上后继续收听新回答。' : '正在自动重连，收听保持关闭。';
         reconnectTimer = setTimeout(() => connect(scope), defaults.reconnect_interval * 1000);
@@ -584,6 +596,7 @@
   connect(scope);
   window.addEventListener('pagehide', () => {
     clearTimeout(reconnectTimer);
+    books?.pause();
     mute();
     socket.onclose = null;
     socket.close();

@@ -91,11 +91,15 @@
   #app #send:enabled:hover {background:light-dark(#095746,#a4f2da)}
   #app #warning {margin:0 0 9px; color:light-dark(#995516,#f9c589); font-size:14px}
   #help {text-align:center; margin:10px 0 0}
+  @media(max-width:560px) {
+    #views button svg {display:none}
+    #topbar .brand svg {width:22px}
+  }
   @media(max-width:780px) {
     body {--top:58px}
     #topbar {padding:0 10px}
     #topbar .brand {font-size:0; gap:0}
-    #views button {padding:5px 12px}
+    #views button {padding:5px clamp(7px,2vw,12px)}
     .globalTools {gap:3px}
     #topbar .icon {padding:6px}
     #topbar #state {font-size:0; gap:0}
@@ -117,6 +121,7 @@
   <nav id="views" aria-label="切换视图">
     <button id="chatViewButton" aria-controls="app"><span data-i="bubble"></span>对话</button>
     <button id="listenViewButton" aria-controls="listenView"><span data-i="headphones"></span>收听</button>
+    <button id="booksViewButton" aria-controls="booksView"><span data-i="book"></span>听书</button>
   </nav>
   <div class="globalTools">
     <button id="theme" class="icon"></button>
@@ -180,6 +185,7 @@
     moon:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z',
     bubble:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2zM8 9h8M8 13h5',
     headphones:'M3 15v-3a9 9 0 0 1 18 0v3M3 13h5v8H5a2 2 0 0 1-2-2zM21 13h-5v8h3a2 2 0 0 0 2-2z',
+    book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
     wave:'M3 10v4m4-9v14m5-17v20m5-16v12m4-8v4',
     menu:'M3 6h18M3 12h18M3 18h18', close:'M6 6l12 12M6 18L18 6',
     refresh:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
@@ -222,10 +228,13 @@
     const chat=view==='chat';
     if (!app.hidden && !chat) followBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<100;
     app.hidden=!chat;
-    panel.hidden=chat;
+    panel.hidden=view!=='listen';
+    $('booksView').hidden=view!=='books';
+    $('booksViewButton').setAttribute('aria-pressed',String(view==='books'));
+    if (view==='books') { books.open(); books.follow(); }
     $('chatViewButton').setAttribute('aria-pressed',String(chat));
-    $('listenViewButton').setAttribute('aria-pressed',String(!chat));
-    document.title=chat?'Codex · 对话':'Codex · 收听';
+    $('listenViewButton').setAttribute('aria-pressed',String(view==='listen'));
+    document.title=chat?'Codex · 对话':view==='books'?'Codex · 听书':'Codex · 收听';
     if (persist && ui.remember_preferences) localStorage.setItem(viewKey,view);
     showSources();
     if (chat) {
@@ -235,6 +244,7 @@
     }
   }
   $('chatViewButton').onclick=()=>{if(app.hidden) showView('chat');};
+  $('booksViewButton').onclick=()=>showView('books');
   $('listenViewButton').onclick=()=>showView('listen');
   $('soundSettings').onclick=()=>{
     showView('listen');
@@ -254,7 +264,7 @@
   document.addEventListener('beforeupgrade',event=>{
     if (id) drafts.set(id,[box.value,mode.value]);
     Object.assign(event.detail,{
-      id, label, drafts, view:app.hidden?'listen':'chat',
+      id, label, drafts, view:!app.hidden?'chat':panel.hidden?'books':'listen',
       warning:pending?sendUnknown:$('warning').textContent
     });
   });
@@ -266,7 +276,7 @@
   }
   function sync() {
     if(auto.hidden) {
-      app.hidden=panel.hidden=true;
+      app.hidden=panel.hidden=$('booksView').hidden=true;
       $('locked').hidden=false;
       for (const button of document.querySelectorAll('#topbar button')) button.disabled=true;
       return;

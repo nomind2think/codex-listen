@@ -26,7 +26,7 @@ fallback = true # 改写失败时读原文，关闭后跳过该条
 
 [ui]
 theme = "light" # light 或 dark
-default_view = "chat" # chat 或 listen
+default_view = "chat" # chat、listen 或 books
 font_size = 16 # 消息正文和输入框，单位为像素
 history_size = 8 # 每页轮数
 streaming = true

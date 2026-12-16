@@ -65,7 +65,7 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-    async def test_chat_key_is_required_for_both_views(self):
+    async def test_chat_key_is_required_for_all_views(self):
         """同一个对话书签可用全部功能，遗留的播放密钥不能访问任何连接。"""
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = home / ".codex"
@@ -80,6 +80,7 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             patch.object(listen, "_chat") as chat,
             patch.object(listen, "_stream") as stream,
             patch.object(listen, "_speak") as speak,
+            patch.object(listen, "_book_speech") as book,
             redirect_stdout(io.StringIO()) as out,
         ):
             await listen.main()
@@ -91,9 +92,11 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(root, bookmark)
             self.assertEqual(root.args[0], 200)
             self.assertIn('id="views"', root.args[1])
+            self.assertIn('id="booksView"', root.args[1])
+            self.assertNotIn("{{book_parser}}", root.args[1])
             self.assertNotIn(write_key, root.args[1])
             handler = serve.call_args.args[0]
-            for url in ["/stream", "/speech", "/chat/ws", "/chat/stream"]:
+            for url in ["/stream", "/speech", "/chat/ws", "/chat/stream", "/book"]:
                 browser = AsyncMock()
                 browser.request.path = url
                 browser.recv.return_value = read_key
@@ -102,6 +105,7 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             chat.assert_not_awaited()
             stream.assert_not_awaited()
             speak.assert_not_awaited()
+            book.assert_not_awaited()
             browser.request.path = "/chat/ws"
             browser.recv.return_value = write_key
             await handler(browser)
@@ -109,6 +113,9 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             browser.request.path = "/speech"
             await handler(browser)
             speak.assert_awaited_once()
+            browser.request.path = "/book"
+            await handler(browser)
+            book.assert_awaited_once_with(browser)
             browser.request.path = "/stream"
             browser.recv.side_effect = [write_key, "all"]
             await handler(browser)
@@ -118,6 +125,32 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f"const pageVersion = '{version}'", root.args[1])
             self.assertNotIn(write_key, out.getvalue())
             self.assertNotIn(read_key, out.getvalue())
+
+    async def test_book_sends_one_original_paragraph_without_codex(self):
+        """书籍只接受指定音色和限长原文，不能触发会话访问或智能改写。"""
+        with (
+            patch.object(listen, "_edge_audio") as audio,
+            patch.object(listen, "_codex") as codex,
+            patch.object(listen, "_rewrite") as rewrite,
+        ):
+            for invalid in [
+                b"binary",
+                "local test",
+                "Xiaoxiao  ",
+                "Yunxi " + "书" * 241,
+            ]:
+                browser = AsyncMock()
+                browser.recv.return_value = invalid
+                await listen._book_speech(browser)
+                browser.close.assert_awaited_once_with(1008, "Invalid book paragraph")
+            audio.assert_not_awaited()
+            browser = AsyncMock()
+            text = "原文保留 English 和标点。"
+            browser.recv.return_value = "Xiaoxiao " + text
+            await listen._book_speech(browser)
+            audio.assert_awaited_once_with(browser, "Xiaoxiao", text)
+            codex.assert_not_called()
+            rewrite.assert_not_awaited()
 
     async def test_send_only_passes_text_and_binds_returned_turn(self):
         """网页不能覆盖任务工作目录、模型、审批或目标会话，朗读标记只属于本轮。"""

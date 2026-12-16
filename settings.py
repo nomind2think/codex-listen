@@ -17,7 +17,7 @@ CHOICES = {
     "smart.provider": ("codex",),
     "smart.reasoning_effort": ("none", "minimal", "low", "medium", "high", "xhigh"),
     "ui.theme": ("light", "dark"),
-    "ui.default_view": ("chat", "listen"),
+    "ui.default_view": ("chat", "listen", "books"),
     "ui.send_key": ("Enter", "Ctrl+Enter"),
 }
 

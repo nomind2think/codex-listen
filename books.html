@@ -1,0 +1,449 @@
+<style>
+  #booksView:not([hidden]) {grid-row:2;display:grid;grid-template-columns:280px minmax(0,1fr);min-height:0}
+  #booksView {--paper:light-dark(#fffefa,#111b1d);--tint:light-dark(#dff1ea,#203c35);background:var(--paper)}
+  #booksView button,#booksView select {padding:8px 12px;font-size:14px;font-weight:500;border-radius:10px}
+  #booksView svg {width:19px;height:19px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;flex:none}
+  #booksView #shelf {min-height:0;overflow:auto;background:light-dark(#f3f6f6,#141f21);border-right:1px solid var(--line);padding:18px 14px}
+  #shelfHead,.bookRow,#transport,.bookTools {display:flex;gap:10px;align-items:center}
+  #shelfHead {justify-content:space-between;padding:0 5px 16px 9px}
+  #shelfHead button,#booksView #removeBook {border:none;color:var(--mint);background:transparent}
+  #booksView .spine {display:flex;width:100%;justify-content:start;border:1px solid transparent;background:transparent;text-align:left;margin-bottom:6px}
+  #booksView .spine[aria-current=true],#booksView .spine:hover {background:var(--tint);color:var(--mint)}
+  .spine>span {min-width:0}
+  .spine small {display:block;color:var(--dim);margin-top:4px;font-size:12px}
+  .spine i {display:block;flex:none;width:30px;height:41px;border-radius:2px 6px 6px 2px;border-left:4px solid #0002;box-shadow:inset 2px 0 #fff4}
+  #shelf p,#booksView .fine {font-size:13px;color:var(--dim)}
+  #shelf p {margin:16px 8px}
+  #reader {min-height:0;min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto}
+  #readerBar {padding:13px 24px;border-bottom:1px solid var(--line)}
+  #readerBar strong {flex:1;min-width:0}
+  #readerBar select {max-width:min(44%,350px)}
+  #bookBody {overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+  #emptyBook:not([hidden]) {display:flex;flex-direction:column;align-items:center;justify-content:safe center;min-height:100%;gap:14px;text-align:center;padding:30px}
+  #emptyBook p {max-width:355px;line-height:1.8;text-wrap:balance}
+  #emptyBook .coverArt {width:160px;height:106px;color:var(--mint);stroke-width:1.6;margin-bottom:8px}
+  #booksView #importBook,#booksView #bookPlay {background:var(--mint);color:light-dark(white,#102b23);border:0;font-weight:600;padding:11px 20px}
+  #bookText {width:min(100% - 38px,740px);margin:32px auto 18vh;overflow-wrap:anywhere}
+  #bookText h2 {padding:0 14px 20px;font-family:Georgia,'Noto Serif CJK SC',serif}
+  #bookText p {cursor:pointer;white-space:pre-wrap;border-radius:8px;font-size:calc(var(--message-size) + 2px);padding:7px 14px;line-height:1.95;color:inherit}
+  #bookText p:hover {background:light-dark(#eff4f2,#192928)}
+  #bookText p[aria-current=true] {background:var(--tint);box-shadow:inset 3px 0 var(--mint)}
+  #bookText button {margin:12px auto}
+  #bookError {padding:10px 18px;color:light-dark(#9a4218,#ffc192);text-align:center}
+  #bookDeck {grid-row:4;padding:13px 24px 16px;border-top:1px solid var(--line);background:light-dark(#f7faf9,#162124)}
+  #bookProgress {accent-color:var(--mint);width:100%;margin:0;cursor:pointer}
+  #bookPercent {font-variant-numeric:tabular-nums;min-width:44px;text-align:right}
+  #bookDeck .bookTools {justify-content:space-between;margin:10px auto 6px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+  #bookVoice {max-width:155px}
+  #bookSpeed {width:86px;justify-self:end}
+  #bookDeck .fine {text-align:center}
+  #bookStatus {text-align:center;font-size:14px;color:var(--mint);margin-bottom:4px}
+  #booksView #bookPlay {min-width:102px;gap:7px}
+  #booksView #openShelf,#booksView #hideShelf {display:none}
+  @media (max-width:780px) {
+    #booksView:not([hidden]) {grid-template-columns:minmax(0,1fr)}
+    #booksView #shelf {position:fixed;inset:var(--top) 0 0;display:none;z-index:5}
+    #booksView.showShelf #shelf {display:block}
+    #booksView #openShelf,#booksView #hideShelf {display:flex}
+    #booksView button,#booksView select {padding:7px 9px}
+    #bookDeck,#readerBar {padding:10px 12px}
+    #readerBar {gap:6px;flex-wrap:wrap}
+    #readerBar select {max-width:none;order:4}
+    #readerBar strong {max-width:calc(100vw - 155px)}
+    #bookDeck .bookTools {grid-template-columns:1fr 1fr;gap:8px}
+    #transport {grid-column:1/-1;grid-row:1;justify-content:center;gap:20px}
+    #bookVoice,#bookSpeed {max-width:none;width:100%}
+    #bookText {width:calc(100% - 18px);margin-top:18px}
+    #bookText p {font-size:var(--message-size)}
+  }
+</style>
+<div id="booksView" hidden>
+  <aside id="shelf">
+    <div id="shelfHead"><strong>我的书架</strong><button id="addBook" disabled>＋ 导入</button><button id="hideShelf">返回</button></div>
+    <input id="bookFile" type="file" accept=".epub,.txt" hidden>
+    <nav id="bookList" aria-label="我的书架"></nav>
+    <p>书架和进度仅保存在此浏览器，清除网站数据会移除书籍。</p>
+  </aside>
+  <div id="reader">
+    <div class="bookRow" id="readerBar">
+      <button id="openShelf">书架</button>
+      <strong id="bookTitle" class="ellipsis">听书</strong>
+      <select id="chapters" aria-label="章节目录" hidden></select>
+      <button id="removeBook" hidden>移除</button>
+    </div>
+    <div id="bookBody">
+      <div id="emptyBook">
+        <svg class="coverArt" viewBox="0 0 160 106" aria-hidden="true">
+          <circle cx="80" cy="50" r="48" fill="var(--tint)" stroke="none"/>
+          <path d="M59 27v10m7-17v24m7-36v41m7-34v25m7-17v13m7-19v25m7-15v10" stroke-width="3"/>
+          <path d="M18 53q30-4 62 12 32-16 62-12v37q-32-4-62 10-30-14-62-10Z" fill="var(--paper)"/>
+          <path d="M26 45q28-1 54 16 26-17 54-16v37q-32 0-54 15-22-15-54-15ZM80 61v35" fill="var(--paper)"/>
+          <path d="M36 57q16 1 33 10M36 65q16 1 33 10m22-8q17-9 33-10M91 75q17-9 33-10" opacity=".48"/>
+        </svg>
+        <h2>从一本书开始</h2>
+        <p>导入 EPUB 或 TXT，按章节连续朗读。下次打开时，从上次的段落接着听。</p>
+        <button id="importBook" disabled>＋ 导入电子书</button>
+        <p class="fine" id="bookIntro">正在验证书签…</p>
+      </div>
+      <article id="bookText" hidden></article>
+    </div>
+    <p id="bookError" role="alert"></p>
+    <div id="bookDeck" hidden>
+      <div class="bookRow"><input id="bookProgress" type="range" min="0" aria-label="全书段落进度"><span class="fine" id="bookPercent"></span></div>
+      <div class="bookTools">
+        <select id="bookVoice" aria-label="听书音色"></select>
+        <div id="transport">
+          <button id="bookPrev" title="上一段" aria-label="上一段"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 8 12l11 7Z"/></svg></button>
+          <button id="bookPlay">播放</button>
+          <button id="bookNext" title="下一段" aria-label="下一段"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l11 7-11 7Z"/></svg></button>
+        </div>
+        <select id="bookSpeed" aria-label="听书倍速"></select>
+      </div>
+      <p id="bookStatus" role="status"></p>
+      <p id="bookPrivacy" class="fine"></p>
+    </div>
+  </div>
+</div>
+<script type="module">
+{{book_parser}}
+const view=$('booksView'), picker=$('bookFile'), shelf=$('bookList'), page=$('bookText');
+const chapters=$('chapters'), slider=$('bookProgress'), play=$('bookPlay');
+const voiceMenu=$('bookVoice'), rateMenu=$('bookSpeed'), error=$('bookError');
+const lastKey='codex-listen.lastBook';
+let db, opening=false, library=[], book, position=0, pageStart=-1, pageEnd=-1;
+let running=false, current, ahead;
+const busy=()=>!$('stop').disabled;
+const markKey=id=>'codex-listen.book.'+id;
+const percent=(n,total)=>Math.floor(n*100/total)+'%';
+const problem=message=>{error.textContent=message;};
+
+// 书架只查询摘要。正文按书读取，进度单独保存，避免每段都重写整本书。
+function storage(mode, callback) {
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(['titles','texts'],mode);
+    const result=callback(tx.objectStore('titles'),tx.objectStore('texts'));
+    tx.oncomplete=()=>resolve(result?.result);
+    tx.onabort=()=>reject(tx.error);
+  });
+}
+async function open() {
+  if (view.hidden || !authenticated) return;
+  if (db) return;
+  if (opening) return;
+  opening=true;
+  try {
+    db=await new Promise((resolve,reject)=>{
+      const request=indexedDB.open('codex-listen.books',1);
+      request.onupgradeneeded=()=>{
+        request.result.createObjectStore('titles',{keyPath:'id'});
+        request.result.createObjectStore('texts');
+      };
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+    });
+    library=await storage('readonly',titles=>titles.getAll());
+    const last=library.find(item=>item.id===localStorage.getItem(lastKey)) || library[0];
+    if (last) await choose(last);
+    $('addBook').disabled=$('importBook').disabled=false;
+    $('bookIntro').textContent='在浏览器本地解析，文件不会上传。';
+  } catch { problem('无法打开书架，请检查浏览器是否允许本站保存数据。'); }
+  finally { opening=false; }
+}
+function drawShelf() {
+  shelf.replaceChildren(...library.map(item=>{
+    const button=document.createElement('button'), cover=document.createElement('i');
+    const label=document.createElement('span'), name=document.createElement('span'), progress=document.createElement('small');
+    button.className='spine';
+    button.setAttribute('aria-current',String(item.id===book?.id));
+    button.onclick=()=>choose(item);
+    cover.style.backgroundColor='hsl('+parseInt(item.id.slice(0,3),16)%360+' 28% 48%)';
+    name.className='ellipsis';
+    name.textContent=button.title=item.title;
+    progress.textContent=percent(Number(localStorage.getItem(markKey(item.id))),item.count)+' · '+item.chapters.length+' 章';
+    label.append(name,progress);
+    button.append(cover,label);
+    return button;
+  }));
+}
+let choice=0;
+async function choose(item, parts) {
+  view.classList.remove('showShelf');
+  pause();
+  problem('');
+  const serial=++choice;
+  try {
+    parts ??= await storage('readonly',(_,texts)=>texts.get(item.id));
+    if (serial!==choice) return;
+    if (!parts) throw Error();
+    book={...item,parts};
+    position=Number(localStorage.getItem(markKey(item.id)));
+    localStorage.setItem(lastKey,item.id);
+    $('bookTitle').textContent=item.title;
+    $('emptyBook').hidden=true;
+    page.hidden=chapters.hidden=$('removeBook').hidden=$('bookDeck').hidden=false;
+    chapters.replaceChildren(...item.chapters.map(c=>new Option(c.name,c.start)));
+    slider.max=item.count;
+    pageStart=-1;
+    drawShelf();
+    render();
+  } catch { problem('读取书籍失败，请重新导入。'); }
+}
+$('addBook').onclick=$('importBook').onclick=()=>picker.click();
+$('openShelf').onclick=()=>view.classList.add('showShelf');
+$('hideShelf').onclick=()=>view.classList.remove('showShelf');
+picker.onchange=async()=>{
+  const file=picker.files[0];
+  if (!file) return;
+  picker.value='';
+  view.classList.remove('showShelf');
+  $('addBook').disabled=$('importBook').disabled=true;
+  problem('正在本地解析…');
+  try {
+    const {parts,...item}=await importBook(file);
+    item.count=parts.length;
+    await storage('readwrite',(titles,texts)=>{
+      titles.put(item);
+      texts.put(parts,item.id);
+    });
+    library=[item,...library.filter(other=>other.id!==item.id)];
+    await choose(item,parts);
+  } catch(e) {
+    problem(e.name==='QuotaExceededError'?'浏览器存储空间不足。':e.name==='Error'?e.message:'无法导入，请检查文件格式、压缩方式和浏览器版本。');
+  } finally { $('addBook').disabled=$('importBook').disabled=false; }
+};
+$('removeBook').onclick=async()=>{
+  if (!book || !confirm('从本地书架移除《'+book.title+'》和它的进度？')) return;
+  pause();
+  const id=book.id;
+  try {
+    await storage('readwrite',(titles,texts)=>{titles.delete(id); texts.delete(id);});
+    library=library.filter(item=>item.id!==id);
+    localStorage.removeItem(markKey(id));
+    drawShelf();
+    if (id!==book?.id) return;
+    if (library.length) return choose(library[0]);
+    book=null;
+    localStorage.removeItem(lastKey);
+    $('bookTitle').textContent='听书';
+    $('emptyBook').hidden=false;
+    page.replaceChildren();
+    page.hidden=chapters.hidden=$('removeBook').hidden=$('bookDeck').hidden=true;
+    problem('');
+  } catch { problem('移除失败，请重试。'); }
+};
+function follow() {
+  if (!view.hidden) page.querySelector('[aria-current=true]')?.scrollIntoView({block:'center'});
+}
+function render() {
+  const index=Math.min(position,book.count-1);
+  const n=book.chapters.findLastIndex(c=>c.start<=index);
+  const chapter=book.chapters[n];
+  chapters.value=chapter.start;
+  // 长章节分屏渲染，连续朗读时自动切换到下一屏。
+  if (pageStart<0 || index<pageStart || index>=pageEnd) {
+    pageStart=chapter.start+Math.floor((index-chapter.start)/100)*100;
+    pageEnd=Math.min(pageStart+100,book.chapters[n+1]?.start ?? book.count);
+    const heading=document.createElement('h2');
+    heading.textContent=chapter.name;
+    page.replaceChildren();
+    function more(text,target) {
+      const button=document.createElement('button');
+      button.textContent=text;
+      button.onclick=()=>seek(target);
+      page.append(button);
+    }
+    if (pageStart>chapter.start) more('上一页',pageStart-1);
+    if (pageStart===chapter.start && chapter.name!==book.parts[pageStart]) page.append(heading);
+    for (let i=pageStart;i<pageEnd;i++) {
+      const p=document.createElement('p');
+      p.textContent=book.parts[i];
+      p.dataset.index=i;
+      p.onclick=()=>seek(i);
+      page.append(p);
+    }
+    if (pageEnd<book.count) more(pageEnd===book.chapters[n+1]?.start?'下一章':'下一页',pageEnd);
+  }
+  page.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  page.querySelector('[data-index="'+index+'"]').setAttribute('aria-current','true');
+  follow();
+  slider.value=position;
+  $('bookPrev').disabled=index===0;
+  $('bookNext').disabled=index===book.count-1;
+  const progress=percent(position,book.count);
+  $('bookPercent').textContent=progress;
+  shelf.querySelector('[aria-current=true] small').textContent=progress+' · '+book.chapters.length+' 章';
+  localStorage.setItem(markKey(book.id),position);
+  updateStatus();
+}
+function seek(index) {
+  discard();
+  position=index;
+  problem('');
+  render();
+  pump();
+}
+chapters.onchange=()=>seek(Number(chapters.value));
+slider.onchange=()=>seek(Math.min(book.count-1,Number(slider.value)));
+$('bookPrev').onclick=()=>seek(Math.min(position,book.count-1)-1);
+$('bookNext').onclick=()=>seek(position+1);
+
+function updateStatus() {
+  if (!book) return;
+  const finished=position===book.count;
+  play.textContent=running?'暂停':finished?'重新听':position?'继续播放':'播放';
+  play.disabled=!running && !select.value;
+  $('bookStatus').textContent=finished?'已听完':running && busy()?'正在插播 Codex，结束后继续听书':
+    !select.value?'请先选择可用的音色':(running?(current?.ws?'正在合成':'正在朗读'):'已就绪')+
+    ' · 第 '+(position+1)+' / '+book.count+' 段';
+  $('bookPrivacy').textContent=isEdge()?'播放时将当前段和下一段发给微软合成，不调用 CPA。':'本机语音朗读，书籍正文留在浏览器。';
+}
+function syncVoices() {
+  voiceMenu.replaceChildren(...Array.from(select.children,option=>{
+    const group=option.cloneNode(true);
+    group.removeAttribute('id');
+    return group;
+  }));
+  voiceMenu.value=select.value;
+  updateStatus();
+}
+rateMenu.replaceChildren(...Array.from(speed.options,o=>o.cloneNode(true)));
+voiceMenu.onchange=()=>{select.value=voiceMenu.value; select.onchange();};
+rateMenu.onchange=()=>{speed.value=rateMenu.value; speed.onchange();};
+new MutationObserver(syncVoices).observe($('local'),{childList:true});
+syncVoices();
+rateMenu.value=speed.value;
+
+// 当前段播放后才预读下一段。跳转、换书或换音色时同时撤销两个请求。
+function requestPart(index) {
+  const ws=new WebSocket('ws://'+location.host+'/book');
+  const part={ws};
+  const chunks=[];
+  const speaker=select.value;
+  ws.onopen=()=>{
+    ws.send(location.hash.slice(1));
+    ws.send(speaker+' '+book.parts[index]);
+  };
+  ws.onmessage=event=>chunks.push(event.data);
+  ws.onclose=event=>{
+    part.ws=null;
+    if (part!==current && part!==ahead) return;
+    if (event.code===1000 && chunks.length) part.blob=new Blob(chunks,{type:'audio/mpeg'});
+    else part.failed=true;
+    if (part===current) pump();
+  };
+  return part;
+}
+function releasePart(part) {
+  if (!part) return;
+  if (part.ws) {
+    part.ws.onopen=part.ws.onmessage=part.ws.onclose=null;
+    part.ws.close();
+  }
+  if (part.audio) {
+    part.audio.onended=part.audio.onplaying=part.audio.onerror=null;
+    part.audio.pause();
+    URL.revokeObjectURL(part.audio.src);
+  }
+  if (part.utterance) {
+    part.utterance.onend=part.utterance.onerror=null;
+    part.utterance=null;
+    synth.cancel();
+  }
+}
+function discard() {
+  releasePart(current);
+  releasePart(ahead);
+  current=ahead=null;
+}
+function interrupt() {
+  if (!current) return;
+  current.audio?.pause();
+  if (current.utterance) releasePart(current);
+}
+function pause() {
+  running=false;
+  interrupt();
+  // 已有音频可在原位置继续，未完成的网络请求不再等待。
+  if (current?.ws) discard();
+  if (ahead?.ws) {releasePart(ahead);ahead=null;}
+  updateStatus();
+}
+function fail(part,reason) {
+  if (part!==current) return;
+  pause();
+  discard();
+  problem(reason?.name==='NotAllowedError'?'浏览器限制自动播放，请点击播放继续。':
+    isEdge()?'Edge 合成或播放失败，请点击重试，或切换到本机音色。':'本机语音播放失败，请切换音色后重试。');
+}
+function advance(part) {
+  if (!running || part!==current) return;
+  releasePart(current);
+  current=ahead;
+  ahead=null;
+  position++;
+  if (position===book.count) running=false;
+  render();
+  pump();
+}
+function pump() {
+  if (!running || busy()) return;
+  if (!current) current=isEdge()?requestPart(position):{};
+  const part=current;
+  updateStatus();
+  if (part.failed) return fail(part);
+  if (part.ws) return;
+  if (part.blob) {
+    if (!part.audio) {
+      const audio=part.audio=new Audio();
+      audio.src=URL.createObjectURL(part.blob);
+      audio.defaultPlaybackRate=audio.playbackRate=Number(speed.value);
+      audio.onended=()=>advance(part);
+      audio.onerror=()=>fail(part);
+      audio.onplaying=()=>{
+        if (running && !busy() && current===part && !ahead && position+1<book.count) ahead=requestPart(position+1);
+      };
+    }
+    if (part.audio.paused) part.audio.play().catch(e=>{
+      if (running && !busy() && e.name!=='AbortError') fail(part,e);
+    });
+    return;
+  }
+  if (part.utterance) return;
+  const local=voices.find(v=>v.voiceURI===select.value);
+  if (!local) return fail(part);
+  // 本机合成与 Codex 共用浏览器语音队列，插播后从被打断的短句继续。
+  part.sentences ??= book.parts[position].match(/.{1,75}?(?:[。！？；]|$)|.{1,75}/gu);
+  const speech=part.utterance=new SpeechSynthesisUtterance(part.sentences[0]);
+  speech.voice=local;
+  speech.lang=local.lang;
+  speech.rate=Number(speed.value);
+  speech.onerror=e=>{if(part.utterance===speech) fail(part,e);};
+  speech.onend=()=>{
+    if (part.utterance!==speech) return;
+    part.utterance=null;
+    part.sentences.shift();
+    if (part.sentences.length) pump();
+    else advance(part);
+  };
+  synth.speak(speech);
+}
+play.onclick=()=>{
+  if (running) return pause();
+  if (!authenticated) return;
+  if (position===book.count) seek(0);
+  problem('');
+  takeOver();
+  running=true;
+  pump();
+  updateStatus();
+};
+document.addEventListener('playerstate',()=>{
+  voiceMenu.value=select.value;
+  rateMenu.value=speed.value;
+  if (current?.audio) current.audio.playbackRate=Number(speed.value);
+  updateStatus();
+  // 停止旧回答和开始下一条回答可能发生在同一调用栈内，等队列稳定再续播。
+  if (running) queueMicrotask(pump);
+});
+books={open,follow,pause,interrupt,changeVoice(){pause();discard();}};
+</script>
