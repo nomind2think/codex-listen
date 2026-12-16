@@ -10,15 +10,10 @@ previous=
 if [[ -f "$config/port" ]]; then previous=$(<"$config/port"); fi
 
 case "$#:${1:-}" in
-  0:) port=${previous:-8767} ;;
-  2:--port) port=$2 ;;
+  0:|2:--port) ;;
   1:--help|1:-h) echo '用法：./install.sh [--port 8767]，省略时复用已安装端口。'; exit 0 ;;
   *) echo '用法：./install.sh [--port 8767]' >&2; exit 2 ;;
 esac
-if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
-    echo '端口必须是 1 到 65535 的整数。' >&2
-    exit 2
-fi
 if [[ -f "$unit" && -z "$previous" && $# == 0 ]]; then
     echo '已有旧版服务，请用 --port 明确指定需要保留的原端口。' >&2
     exit 1
@@ -32,7 +27,7 @@ if [[ ${CODEX_HOME:-"$HOME/.codex"} != "$HOME/.codex" ]]; then
 fi
 
 # 先准备脚本声明的 Python 和依赖，后台启动时只用本机缓存。
-uv run --script listen.py --help >/dev/null
+port=$(uv run --script listen.py --check-config "$@")
 mkdir -p "$config" "$HOME/.codex/skills"
 key="$HOME/.codex/codex-listen-$port.chat.key"
 # 旧版服务直接在启动参数中指定端口，迁移时仍可能占用自己的端口。
@@ -63,6 +58,7 @@ else:
         output.write(secrets.token_urlsafe(24) + "\n")
 path.chmod(0o600)
 PY
+uv run --offline --script listen.py --install-config --port "$port"
 # 更换端口前仍需按旧端口定位后台进程。
 if [[ -n "$previous" && "$previous" != "$port" ]]; then
     ./stop.sh
@@ -85,7 +81,7 @@ Description=Codex Listen
 Type=exec
 WorkingDirectory=${root//%/%%}
 EnvironmentFile=-%h/.config/codex-listen/environment
-ExecStart="${uv_bin//%/%%}" run --offline --script listen.py all
+ExecStart="${uv_bin//%/%%}" run --offline --script listen.py
 Restart=on-failure
 RestartSec=5s
 UMask=0077

@@ -27,8 +27,10 @@ from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+import settings
+
+CONFIG = settings.DEFAULTS
 SOCKET = Path.home() / ".codex/app-server-control/app-server-control.sock"
-HOST = "127.0.0.1"
 ALL = "all"
 TEST_TEXT = "这是一段中文语音试听。你可以继续用键盘打字，等代码检查结束，再听一听结果。"
 
@@ -176,7 +178,7 @@ async def _loaded_ids(client: ClientConnection) -> set[str]:
 
 
 async def _choices(client: ClientConnection, ids: set[str]) -> dict[str, str]:
-    """仅列出可直接对话且支持读取历史的主会话。项目名和标题只供页面显示。"""
+    """仅列出可直接对话且支持读取历史的主会话。预览文本只用于页面标题。"""
     rows = []
     for key in ids:
         result = await _read(client, "thread/read", threadId=key, includeTurns=False)
@@ -510,7 +512,11 @@ async def _chat(browser: ServerConnection, playable: Playable, voice: _Voice) ->
             async def page(cursor: str | None = None) -> dict:
                 """历史只显示提问和最终回答，工具输出和推理不进入页面。"""
                 result = await _read(
-                    client, "thread/turns/list", threadId=thread, limit=8, cursor=cursor
+                    client,
+                    "thread/turns/list",
+                    threadId=thread,
+                    limit=CONFIG["ui"]["history_size"],
+                    cursor=cursor,
                 )
                 turns = []
                 for row in result["data"]:
@@ -585,7 +591,11 @@ async def _chat(browser: ServerConnection, playable: Playable, voice: _Voice) ->
                             ensure_ascii=False,
                         )
                     )
-                    if changed and head.get("status") == "inProgress":
+                    if (
+                        CONFIG["ui"]["streaming"]
+                        and changed
+                        and head.get("status") == "inProgress"
+                    ):
                         live = asyncio.create_task(
                             _live_answer(browser, thread, head["id"])
                         )
@@ -640,16 +650,18 @@ async def _rewrite(text: str) -> str:
     url = provider["base_url"].rstrip("/") + "/responses"
     key = json.loads((home / "auth.json").read_text())["OPENAI_API_KEY"]
     payload = {
-        "model": config["model"],
+        "model": CONFIG["smart"]["model"] or config["model"],
         "instructions": PROMPT,
         "input": text,
-        "reasoning": {"effort": "low"},
+        "reasoning": {"effort": CONFIG["smart"]["reasoning_effort"]},
         "store": False,
         "stream": False,
     }
     # 凭据和回答只发往配置的端点，取消播放时一并关闭本次请求。
     async with (
-        ClientSession(timeout=ClientTimeout(total=25)) as session,
+        ClientSession(
+            timeout=ClientTimeout(total=CONFIG["smart"]["timeout"])
+        ) as session,
         session.post(
             url,
             headers={"Authorization": f"Bearer {key}"},
@@ -700,10 +712,12 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
     )
     key, _, mode = tail.partition(" ")
     smart = mode == "smart" and key != "test"
+    options = CONFIG["voice"]
+    announce = options["announce_project"] or options["announce_session"]
     if (
         voice not in ("Xiaoxiao", "Yunxi", "Yunyang", "local")
         or not key
-        or (voice == "local" and not smart)
+        or (voice == "local" and not smart and (not announce or key == "test"))
     ):
         await browser.close(1008, "Invalid voice request")
         return
@@ -714,6 +728,7 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
             await browser.close(1008, "Answer unavailable")
             return
         answer = playable[key]
+        names = []
         async with _codex() as client:
             if answer.queued:
                 # 排队时同一会话可能又有新回答，按原轮次复核，不能用最新回答替代。
@@ -726,6 +741,15 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
                 _, current, text = await _latest(client, answer.thread_id)
                 if current != answer.turn_id:
                     text = ""
+            if announce and text:
+                result = await _read(
+                    client, "thread/read", threadId=answer.thread_id, includeTurns=False
+                )
+                thread = result["thread"]
+                if options["announce_project"]:
+                    names.append(Path(thread["cwd"]).name)
+                if options["announce_session"] and thread["name"]:
+                    names.append(thread["name"])
         if key not in playable or not text:
             await browser.close(1008, "Answer changed")
             return
@@ -737,12 +761,19 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
             if key not in playable:
                 await browser.close(1008, "Answer changed")
                 return
+            if not answer.script and not CONFIG["smart"]["fallback"]:
+                await browser.close(1011, "Rewrite failed")
+                return
             text = answer.script or text
+        # 名称仅在最终合成前加入，不随正文交给智能改写。
+        if names:
+            text = "，".join(names) + "。" + text
+        if smart or voice == "local":
             # 本机语音只取文案。Edge 在同一连接的状态帧后继续传输音频。
             await browser.send(
                 json.dumps(
                     {
-                        "fallback": not answer.script,
+                        "fallback": smart and not answer.script,
                         "text": text if voice == "local" else "",
                     },
                     ensure_ascii=False,
@@ -753,7 +784,9 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
     tts = edge_tts.Communicate(
         text,
         voice=f"zh-CN-{voice}Neural",
-        proxy=os.getenv("HTTPS_PROXY") or os.getenv("https_proxy"),
+        proxy=CONFIG["server"]["proxy"]
+        or os.getenv("HTTPS_PROXY")
+        or os.getenv("https_proxy"),
     )
     async with aclosing(tts.stream()) as audio:
         async for part in audio:
@@ -770,33 +803,46 @@ def _link_token(path: Path) -> str:
     return token
 
 
-def _installed_port() -> int:
-    """播放器与本机的 voice Skill 共用安装端口，直接运行源码时默认用 8767。"""
-    path = Path.home() / ".config/codex-listen/port"
-    return int(path.read_text(encoding="ascii")) if path.is_file() else 8767
-
-
 async def main() -> None:
     """仅监听回环地址，对话和收听共用同一密钥，旧播放密钥不再参与鉴权。"""
+    global CONFIG
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "thread",
         nargs="?",
-        help="初始会话 ID，all 监听所有主会话，省略时在浏览器中选择",
+        help="初始会话 ID 或 all，省略时采用 voice.scope",
     )
     parser.add_argument(
         "--port",
         type=int,
         help="临时覆盖本机安装端口，未安装时默认 8767",
     )
+    parser.add_argument(
+        "--check-config", action="store_true", help="检查配置并输出端口，不启动服务"
+    )
+    parser.add_argument("--install-config", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.port is None:
-        args.port = _installed_port()
+    try:
+        CONFIG = settings.load(args.port)
+        args.port = CONFIG["server"]["port"]
+        if args.install_config:
+            settings.install(args.port)
+            return
+    except ValueError as exc:
+        parser.error(f"config.toml 配置错误，{exc}")
+    if args.check_config:
+        print(args.port)
+        return
+    host = CONFIG["server"]["host"]
+    if args.thread:
+        CONFIG["voice"]["scope"] = args.thread
+    scope = CONFIG["voice"]["scope"]
+    default_thread = ALL if scope == "selected" else scope
     playable: Playable = {}
     control_path = Path.home() / ".codex" / f"codex-listen-{args.port}.sock"
     voice = _Voice(control_path.with_suffix(".json"))
     # Windows 经 WSL 访问同一条 SSH 转发时，浏览器可能使用这两种本机地址。
-    origin = f"http://{HOST}:{args.port}"
+    origin = f"http://{host}:{args.port}"
     origins = [origin, f"http://localhost:{args.port}"]
     key_path = control_path.with_suffix(".chat.key")
     chat_enabled = key_path.is_file()
@@ -810,6 +856,7 @@ async def main() -> None:
         markdown = (Path(__file__).parent / "vendor/markdown-it.min.js").read_text(
             encoding="utf-8"
         )
+    page = page.replace("{{preferences}}", settings.for_browser(CONFIG))
     # 版本只取已载入的前端内容。编辑中的文件和同版服务重启都不应触发刷新。
     page_version = hashlib.sha256((page + markdown).encode()).hexdigest()
     page = page.replace("{{page_version}}", page_version)
@@ -861,7 +908,7 @@ async def main() -> None:
             else:
                 selected = await asyncio.wait_for(browser.recv(), timeout=5)
                 await _stream(
-                    browser, selected or args.thread, playable, voice, page_version
+                    browser, selected or default_thread, playable, voice, page_version
                 )
         except ConnectionClosed:
             if browser.close_code is None:
@@ -875,7 +922,7 @@ async def main() -> None:
     async with (
         serve(
             listen,
-            HOST,
+            host,
             args.port,
             origins=origins,
             process_request=route,

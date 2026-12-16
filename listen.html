@@ -4,7 +4,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Codex</title>
 <script>
-  document.documentElement.dataset.theme=localStorage.getItem('codex-listen.theme') || 'light';
+  const defaults = {{preferences}};
+  const ui = defaults.ui, audioDefaults = defaults.voice;
+  const preferred = key => ui.remember_preferences ? localStorage.getItem(key) : null;
+  document.documentElement.dataset.theme = preferred('codex-listen.theme') || ui.theme;
+  document.documentElement.style.setProperty('--message-size', ui.font_size + 'px');
 </script>
 <style>
   * {box-sizing:border-box}
@@ -40,6 +44,8 @@
   #auto {width:100%; font-size:18px; padding:14px; color:light-dark(#ffffff,#0f3028); background:var(--mint); border-color:transparent}
   #auto[aria-pressed=true] {color:var(--mint); background:light-dark(#e1f4ed,#233d37); border-color:light-dark(#95cbbb,#427a69)}
   #auto[aria-pressed=true] .start,#auto[aria-pressed=false] .pause,[hidden],p:empty {display:none}
+  #resetPreferences {margin:8px auto 16px; padding:5px 12px; font-size:13px}
+  #sources {text-align:center; color:var(--dim); font-size:13px}
   #privacy,footer {font-size:13px; color:light-dark(#546b70,#9bb0ae); text-align:center}
   #privacy {margin-top:14px}
   #queue,#notice {margin:12px 0 0; overflow-wrap:anywhere}
@@ -129,6 +135,8 @@
         <button id="test" disabled>耳机试音</button>
         <button id="again" disabled>重播最近回答</button>
       </div>
+      <p id="sources"></p>
+      <button id="resetPreferences">恢复默认并刷新</button>
       <a href="/marin" target="_blank" rel="noopener noreferrer">试听 OpenAI Marin 中文样本 ↗</a>
     </details>
   </section>
@@ -148,20 +156,41 @@
   const upgrade = history.state?.upgrade;
   if (upgrade) history.replaceState(null, '');
   const tabs = new BroadcastChannel(storageKey);
-  const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-  let listening = upgrade?.listening ?? saved.listening ?? false, disconnected = false, reconnectTimer;
-  let scope = saved.scope || '', voice = saved.voice || select.value;
-  if (saved.speed) speed.value = saved.speed;
-  if (saved.smart) smart.value = saved.smart;
+  const stored = JSON.parse(localStorage.getItem(storageKey) || '{}');
+  const saved = ui.remember_preferences ? stored : {};
+  const rememberListening = audioDefaults.remember_state;
+  let listening = upgrade?.listening ?? (rememberListening ? stored.listening : null) ?? audioDefaults.auto_listen, disconnected = false, reconnectTimer;
+  let scope = saved.scope || (audioDefaults.scope === 'selected' ? 'selected' : '');
+  let voice = saved.voice || (audioDefaults.engine === 'local' ? '' : audioDefaults.speaker);
+  speed.value = saved.speed || String(audioDefaults.speed);
+  smart.value = saved.smart || (audioDefaults.smart ? 'smart' : 'plain');
   let waiting = [], active, socket;
   let voices = [], online = false, latest, playback = 0, closeAudio, edgePlayer;
   const isEdge = () => select.selectedOptions[0]?.parentNode === $('edge');
 
-  function remember() {
-    localStorage.setItem(storageKey, JSON.stringify({
-      listening, scope, voice, speed: speed.value, smart: smart.value
-    }));
+  function showSources() {
+    const labels = {scope:'范围',voice:'音色',speed:'倍速',smart:'朗读方式'};
+    const fields = Object.keys(labels).filter(k=>saved[k]).map(k=>labels[k]);
+    if (rememberListening && 'listening' in stored) fields.push('收听开关');
+    if (preferred('codex-listen.theme')) fields.push('主题');
+    if (preferred('codex-listen.view')) fields.push('首页');
+    $('sources').textContent = fields.length ? '浏览器已记住' + fields.join('、') + '，其余沿用默认值' : '当前使用服务端默认值';
   }
+  function remember(key, value) {
+    if (key === 'listening' ? !rememberListening : !ui.remember_preferences) return;
+    stored[key] = value;
+    localStorage.setItem(storageKey, JSON.stringify(stored));
+    showSources();
+  }
+  showSources();
+  $('resetPreferences').onclick = () => {
+    for (const key of [storageKey,'codex-listen.theme','codex-listen.view']) localStorage.removeItem(key);
+    const state = {};
+    document.dispatchEvent(new CustomEvent('beforeupgrade', {detail:state}));
+    delete state.view;
+    history.replaceState({upgrade:state}, '');
+    location.reload();
+  };
 
   // 重复运行 listen 会新开标签页。验证链接后再接管播放，避免两页重复合成。
   function takeOver() {
@@ -231,7 +260,7 @@
       missing.disabled = true;
       $('local').append(missing);
     }
-    select.value = voice;
+    select.value = voice || voices[0]?.voiceURI || '';
     controls();
     playNext();
   }
@@ -288,21 +317,21 @@
   function stopListening() {
     mute();
     tabs.postMessage('mute');
-    remember();
+    remember('listening', listening);
   }
   select.onchange = () => {
     voice = select.value;
-    remember();
+    remember('voice', voice);
     stop();
     playNext();
   };
   speed.onchange = () => {
-    remember();
+    remember('speed', speed.value);
     if (edgePlayer) edgePlayer.playbackRate = Number(speed.value);
     controls();
   };
   smart.onchange = () => {
-    remember();
+    remember('smart', smart.value);
     if (!$('stop').disabled) stop();
     playNext();
     $('notice').textContent = '';
@@ -326,7 +355,7 @@
     };
     ws.onclose = event => {
       if (current !== playback) return;
-      if (event.code !== 1000) failed();
+      if (event.code !== 1000) failed(event);
       else finish();
     };
     return ws;
@@ -390,7 +419,7 @@
         return;
       }
       stop();
-      $('notice').textContent = isEdge()
+      $('notice').textContent = error?.reason === 'Rewrite failed' ? '智能改写失败，已跳过这条回答。' : isEdge()
         ? 'Edge 朗读失败，请重试或在播放设置中切换音色。'
         : '朗读失败，请检查本机语音和耳机，再试音。';
       playNext();
@@ -405,8 +434,8 @@
       if (!rewrite) message.textContent = '正在合成 Edge 语音…';
       return streamSpeech(answer?.id ?? 'test', rewrite, current, done, failed);
     }
-    if (rewrite) {
-      const ws = requestSpeech('local', answer.id, true, current, readLocal, () => {}, failed);
+    if (rewrite || (answer && (audioDefaults.announce_project || audioDefaults.announce_session))) {
+      const ws = requestSpeech('local', answer.id, rewrite, current, readLocal, () => {}, failed);
       closeAudio = () => ws.close();
     } else readLocal(answer?.text ?? '耳机试音。你可以回到终端，继续打字。');
 
@@ -440,7 +469,7 @@
     if (listening || !$('stop').disabled) return stopListening();
     if (disconnected) return connect(scope);
     listening = true;
-    remember();
+    remember('listening', listening);
     $('notice').textContent = '';
     takeOver();
     controls();
@@ -479,7 +508,7 @@
       const data = JSON.parse(event.data);
       if (data.stopThread) return stopThread(data.stopThread);
       if (data.choices) {
-        if (data.version !== pageVersion) {
+        if (defaults.auto_refresh && data.version !== pageVersion) {
           // 只在本标签页的这次更新中接续草稿，不把正文写入长期偏好。
           const state = {listening};
           document.dispatchEvent(new CustomEvent('beforeupgrade', {detail:state}));
@@ -515,7 +544,6 @@
         }
         thread.replaceChildren(...options);
         thread.value = data.thread === 'all' && id === 'selected' ? 'selected' : data.thread || '';
-        if (thread.value) scope = thread.value;
         thread.title = thread.selectedOptions[0].text;
         controls();
         return;
@@ -555,13 +583,13 @@
       if (event.code === 1008) auto.hidden = true;
       else {
         $('hint').textContent = listening ? '正在自动重连，连上后继续收听新回答。' : '正在自动重连，收听保持关闭。';
-        reconnectTimer = setTimeout(() => connect(scope), 3000);
+        reconnectTimer = setTimeout(() => connect(scope), defaults.reconnect_interval * 1000);
       }
     };
   }
   thread.onchange = () => {
     scope = thread.value;
-    remember();
+    remember('scope', scope);
     connect(scope);
   };
   refresh.onclick = () => {

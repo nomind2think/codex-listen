@@ -20,11 +20,11 @@ class PlayerOriginTest(unittest.IsolatedAsyncioTestCase):
         """新安装避开常用的 8766 隧道，之后从本机配置读取端口。"""
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with patch.object(listen.Path, "home", return_value=home):
-            self.assertEqual(listen._installed_port(), 8767)
+            self.assertEqual(listen.settings.load()["server"]["port"], 8767)
             config = home / ".config/codex-listen"
             config.mkdir(parents=True)
             (config / "port").write_text("18767\n")
-            self.assertEqual(listen._installed_port(), 18767)
+            self.assertEqual(listen.settings.load()["server"]["port"], 18767)
 
     def test_saved_token_survives_restart_and_rejects_empty_file(self):
         """固定对话密钥保持原链接有效，空文件不能用于鉴权。"""
@@ -393,6 +393,15 @@ class ResponsesTest(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_configured_model_and_reasoning(self):
+        self.result = {"status": "completed", "output": []}
+        with patch.dict(
+            listen.CONFIG["smart"], model="spoken", reasoning_effort="medium"
+        ):
+            await listen._rewrite("模拟正文")
+        self.assertEqual(self.payload["model"], "spoken")
+        self.assertEqual(self.payload["reasoning"], {"effort": "medium"})
+
     async def test_incomplete_or_http_error_uses_original_text(self):
         """响应截断或网关报错时，不把部分结果、错误正文或密钥当作口语稿。"""
         self.result = {
@@ -472,6 +481,21 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
             {"fallback": True, "text": "原回答"},
         )
         self.assertFalse(answer.script)
+
+    async def test_failed_rewrite_can_skip_instead_of_sending_original(self):
+        browser = AsyncMock()
+        browser.close_code = None
+        browser.recv.return_value = "Xiaoxiao key smart"
+        with (
+            patch.dict(listen.CONFIG["smart"], fallback=False),
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_latest", return_value=("completed", "a", "原回答")),
+            patch.object(listen, "_prepare_script", return_value=""),
+            patch.object(listen.edge_tts, "Communicate") as tts,
+        ):
+            await listen._speak(browser, {"key": listen._Answer("thread", "a", False)})
+        browser.close.assert_awaited_once_with(1011, "Rewrite failed")
+        tts.assert_not_called()
 
     async def test_disconnect_cancels_rewrite_before_edge(self):
         """改写期间跳过回答时终止任务，不再发送给语音服务。"""

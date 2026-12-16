@@ -51,10 +51,10 @@
   #welcome p {text-wrap:balance}
   #app #older {margin:12px auto 0; color:var(--mint)}
   .turn {margin-bottom:28px; overflow-wrap:anywhere}
-  .question {margin:0 0 23px auto; padding:12px 17px; width:fit-content; max-width:88%; white-space:pre-wrap; background:light-dark(#e3f2ee,#223633); border-radius:18px 18px 5px 18px; line-height:1.75}
+  .question {font-size:var(--message-size); margin:0 0 23px auto; padding:12px 17px; width:fit-content; max-width:88%; white-space:pre-wrap; background:light-dark(#e3f2ee,#223633); border-radius:18px 18px 5px 18px; line-height:1.75}
   .agent {font-weight:600; font-size:14px; margin-bottom:10px; color:var(--mint)}
   .agent small {color:var(--dim); font-size:12px; font-weight:400}
-  .answer {line-height:1.8; font-size:16px; color:light-dark(#203337,#e1ebe9)}
+  .answer {line-height:1.8; font-size:var(--message-size); color:light-dark(#203337,#e1ebe9)}
   .answer p {color:inherit; font:inherit; margin:0 0 10px}
   .answer :is(h1,h2,h3,h4,h5,h6) {display:block; margin:20px 0 7px; padding:0; font-size:17px; line-height:1.5}
   .answer h1 {font-size:22px}
@@ -83,7 +83,7 @@
   .composer {margin-bottom:18px; padding-top:6px}
   #box {border:1px solid light-dark(#c2d2d1,#3b5052); background:light-dark(#ffffff,#1a2629); padding:13px 12px 10px; border-radius:18px; box-shadow:0 6px 24px light-dark(#1637310c,#0002)}
   #box:focus-within {border-color:light-dark(#478a7a,#739e92)}
-  #prompt {display:block; resize:none; color:inherit; background:none; border:none; outline:0; font-family:inherit; font-size:16px; line-height:1.55; padding:3px 5px; width:100%; min-height:62px; max-height:24vh}
+  #prompt {display:block; resize:none; color:inherit; background:none; border:none; outline:0; font-family:inherit; font-size:var(--message-size); line-height:1.55; padding:3px 5px; width:100%; min-height:62px; max-height:24vh}
   #prompt::placeholder {color:light-dark(#647a7d,#90a5a4)}
   .composeLine {gap:8px; padding-top:10px; justify-content:space-between}
   #turnMode {width:auto; border:1px solid var(--line); font-size:14px; padding:7px 9px; border-radius:9px}
@@ -208,7 +208,8 @@
   $('theme').onclick=()=>{
     const root=document.documentElement;
     root.dataset.theme=root.dataset.theme==='light'?'dark':'light';
-    localStorage.setItem('codex-listen.theme',root.dataset.theme);
+    if (ui.remember_preferences) localStorage.setItem('codex-listen.theme',root.dataset.theme);
+    showSources();
     showTheme();
   };
   showTheme();
@@ -217,7 +218,7 @@
   let followBottom=true;
   panel.append(document.querySelector('main'));
   document.querySelector('.globalTools').prepend($('state'));
-  function showView(view) {
+  function showView(view, persist=true) {
     const chat=view==='chat';
     if (!app.hidden && !chat) followBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<100;
     app.hidden=!chat;
@@ -225,11 +226,12 @@
     $('chatViewButton').setAttribute('aria-pressed',String(chat));
     $('listenViewButton').setAttribute('aria-pressed',String(!chat));
     document.title=chat?'Codex · 对话':'Codex · 收听';
-    localStorage.setItem(viewKey,view);
+    if (persist && ui.remember_preferences) localStorage.setItem(viewKey,view);
+    showSources();
     if (chat) {
       app.classList.toggle('showSide',!id && matchMedia('(max-width:780px)').matches);
       resize();
-      if (followBottom) feed.scrollTop=feed.scrollHeight;
+      if (ui.auto_scroll && followBottom) feed.scrollTop=feed.scrollHeight;
     }
   }
   $('chatViewButton').onclick=()=>{if(app.hidden) showView('chat');};
@@ -337,8 +339,9 @@
     $('send').disabled=!ready || busy || pending || !box.value.trim();
   }
   box.oninput=resize;
+  if (ui.send_key==='Ctrl+Enter') $('help').textContent='Ctrl + Enter 发送 · Enter 换行 · 审批和工具确认请回到 CLI';
   box.onkeydown=e=>{
-    if (e.key==='Enter' && !e.shiftKey && !e.isComposing) {
+    if (e.key==='Enter' && !e.shiftKey && !e.isComposing && (ui.send_key==='Enter' || e.ctrlKey)) {
       e.preventDefault();
       $('send').click();
     }
@@ -358,7 +361,11 @@
   md.renderer.rules.table_close=()=>'</table></div>';
   function body(text) {
     const result=node('div','answer');
-    result.innerHTML=md.render(text);
+    if (ui.markdown) result.innerHTML=md.render(text);
+    else {
+      result.style.whiteSpace='pre-wrap';
+      result.textContent=text;
+    }
     return result;
   }
   function preview(turn) {
@@ -383,7 +390,7 @@
       if (!busy || current?.status!=='inProgress') return;
       const bottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<100;
       $('messages').querySelector('.turn:last-child .preview').replaceWith(preview(current));
-      if (bottom) feed.scrollTop=feed.scrollHeight;
+      if (ui.auto_scroll && bottom) feed.scrollTop=feed.scrollHeight;
     });
   }
   function render(t) {
@@ -427,7 +434,7 @@
     const seen=new Set(rows.map(t=>t.id));
     const keep=turns.filter(t=>!seen.has(t.id));
     const distance=feed.scrollHeight-feed.scrollTop;
-    const bottom=!turns.length || distance-feed.clientHeight<100;
+    const bottom=!turns.length || (ui.auto_scroll && distance-feed.clientHeight<100);
     turns=older?[...keep,...rows]:[...rows,...keep];
     if(!older) {
       ready=true;enabled=data.enabled;
@@ -471,7 +478,7 @@
         pending=false;
         $('warning').textContent=data.error;
         if(data.sent) {
-          box.value='';mode.value='auto';busy=true;resize();feed.scrollTop=feed.scrollHeight;
+          box.value='';mode.value='auto';busy=true;resize();if(ui.auto_scroll) feed.scrollTop=feed.scrollHeight;
         }
         sync();box.focus();
       } else update(data);
@@ -484,7 +491,7 @@
       const invalid=e.code===1008;
       $('connection').textContent=invalid?(e.reason==='Invalid link'?'链接已失效，请用对话书签重新打开':'会话不可用，请刷新会话列表'):'连接中断，正在重连…';
       sync();
-      if(!invalid) reconnect=setTimeout(()=>pick(id,label),3000);
+      if(!invalid) reconnect=setTimeout(()=>pick(id,label),defaults.reconnect_interval*1000);
     };
   }
   function post(action,extra={}) {
@@ -504,6 +511,6 @@
     sync();
   };
   window.addEventListener('pagehide',()=>{clearTimeout(reconnect);channel?.close();channel=null;});
-  showView(upgrade?.view ?? (localStorage.getItem(viewKey)==='listen'?'listen':'chat'));
+  showView(upgrade?.view ?? preferred(viewKey) ?? ui.default_view, false);
   options();
 </script>

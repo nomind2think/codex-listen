@@ -1,0 +1,36 @@
+# 安装后编辑 ~/.config/codex-listen/config.toml。缺省项沿用这里的默认值。
+[server]
+host = "127.0.0.1" # 仅允许回环地址
+port = 8767
+proxy = "" # Edge TTS 代理，留空时读取 HTTPS_PROXY 或 https_proxy
+reconnect_interval = 3 # 秒
+auto_refresh = true
+
+[voice]
+engine = "edge" # edge 或 local（浏览器本机中文语音）
+speaker = "Xiaoxiao" # Edge 可选 Xiaoxiao、Yunxi、Yunyang
+speed = 1.25 # 0.8、1、1.15、1.25、1.5、1.75、2
+smart = true
+auto_listen = false
+scope = "all" # all、selected（仅 $voice 开启）或完整主会话 ID
+announce_project = false
+announce_session = false
+remember_state = true # 单独记住收听总开关
+
+[smart]
+provider = "codex" # 沿用本机 Codex 配置的 Responses 地址与凭据
+model = "" # 留空沿用 Codex 模型
+reasoning_effort = "low"
+timeout = 25 # 秒
+fallback = true # 改写失败时读原文，关闭后跳过该条
+
+[ui]
+theme = "light" # light 或 dark
+default_view = "chat" # chat 或 listen
+font_size = 16 # 消息正文和输入框，单位为像素
+history_size = 8 # 每页轮数
+streaming = true
+markdown = true
+auto_scroll = true
+send_key = "Enter" # Enter 或 Ctrl+Enter
+remember_preferences = true # 主题、视图、音色、倍速、收听范围和智能朗读

@@ -94,7 +94,7 @@ def _background(action: str, port: int) -> None:
 
     with LOG.open("ab") as log:
         process = subprocess.Popen(
-            ["nohup", "uv", "run", "--offline", "--script", "listen.py", "all"],
+            ["nohup", "uv", "run", "--offline", "--script", "listen.py"],
             cwd=ROOT,
             stdin=subprocess.DEVNULL,
             stdout=log,
@@ -111,6 +111,19 @@ def main() -> None:
     parser.add_argument("action", choices=("start", "stop", "restart", "status"))
     action = parser.parse_args().action
     os.umask(0o077)
+    # 先检查新配置，避免停止正常运行的播放器后才发现错误。
+    if action in ("start", "restart") and PORT_FILE.with_name("config.toml").exists():
+        check = subprocess.run(
+            ["uv", "run", "--offline", "--script", "listen.py", "--check-config"],
+            cwd=ROOT,
+            check=False,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        if check.returncode:
+            raise SystemExit(check.returncode)
+        if PORT_FILE.exists() and check.stdout.strip() != PORT_FILE.read_text().strip():
+            raise SystemExit("端口已变更，请执行 ./update.sh 同步密钥与 $voice 端口。")
     if (
         (HOME / ".config/systemd/user" / UNIT).is_file()
         and shutil.which("systemctl")
