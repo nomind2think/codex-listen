@@ -4,14 +4,17 @@
 
 ## 在 WSL 安装
 
-在能连接 dev 时，把代码克隆到 WSL 的 Linux 文件系统。以下命令假设 SSH 别名为 `dev`，仓库在远端用户的 `~/projects/codex-listen`。
+在能连接 dev 时，把代码克隆到 WSL 的 Linux 文件系统。以下命令假设 SSH 别名为 `dev`，仓库在远端用户的 `~/projects/some/codex-listen`。
 
 ```bash
-cd ~
-git clone dev:projects/codex-listen
+mkdir -p ~/projects/some
+cd ~/projects/some
+git clone dev:projects/some/codex-listen
 cd codex-listen
 ./install.sh --port 8767
 ```
+
+如果已从旧地址克隆，在已有的 WSL 仓库里执行 `git remote set-url origin dev:projects/some/codex-listen` 即可继续拉取更新。
 
 在 WSL 内需要有 Git、Python 3、[uv](https://docs.astral.sh/uv/getting-started/installation/) 和支持本机 app-server 的 Codex CLI。先确认 WSL 中能用 `codex` 正常对话。安装脚本会让 uv 准备 Python 3.13 或更高版本及脚本声明的依赖，首次运行通常需要联网。
 
