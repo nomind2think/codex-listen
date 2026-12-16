@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marin 中文试听 · 听 Codex</title>
+<style>
+  * {box-sizing:border-box}
+  :root {color-scheme:dark; font:17px/1.7 "Segoe UI","Microsoft YaHei",sans-serif; color:#e3edeb; background:#111718}
+  body {margin:0; min-height:100svh; display:grid; place-items:center}
+  main {width:min(92vw,550px); padding:28px 6px}
+  small {color:#98dfc4; letter-spacing:.04em}
+  h1 {font-size:30px; line-height:1.3; margin:6px 0 22px}
+  section {background:#1b2426; padding:20px; border:1px solid #344344; border-radius:18px}
+  .transport {display:flex; gap:14px; align-items:center; margin-bottom:18px}
+  button {font:inherit; font-weight:600; min-width:92px; border:0; border-radius:12px; padding:10px; background:#9ee1c9; color:#142721; cursor:pointer}
+  button:hover {background:#b8eddc}
+  input {accent-color:#9ee1c9; flex:1; min-width:0; cursor:pointer}
+  output {font-variant-numeric:tabular-nums; color:#b0bfbd; font-size:15px}
+  label {display:flex; align-items:center; justify-content:space-between; gap:12px}
+  select {font:inherit; padding:5px 14px; color:inherit; background:#263234; border:1px solid #455658; border-radius:10px}
+  :focus-visible {outline:3px solid #9bdec8; outline-offset:4px}
+  p {margin:18px 0 0; padding-top:16px; border-top:1px solid #384647}
+  footer {color:#b0bfbd; font-size:15px; margin-top:16px}
+</style>
+<main>
+  <small>OpenAI Realtime · 11.5 秒</small>
+  <h1>Marin 中文试听</h1>
+  <section>
+    <audio preload="metadata" src="data:audio/wav;base64,{{audio}}"></audio>
+    <div class="transport">
+      <button type="button">▶ 播放</button>
+      <input type="range" aria-label="播放进度（秒）" min="0" max="11.5" step="0.1" value="0">
+      <output>0.0 秒</output>
+    </div>
+    <label>播放速度
+      <select autocomplete="off">
+        <option value="0.8">0.8×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.15">1.15×</option>
+        <option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option>
+        <option value="1.75">1.75×</option>
+        <option value="2">2×</option>
+      </select>
+    </label>
+    <p>重复提交问题已经修复。单元测试是 32 个通过，0 个失败。浏览器端的端到端测试尚未执行，部署前需要你确认。</p>
+  </section>
+  <footer>按 Esc 暂停。这是 AI 生成的固定样本，试听不会读取会话或消耗额外额度。</footer>
+</main>
+<script>
+  const audio = document.querySelector('audio');
+  const speed = document.querySelector('select');
+  const button = document.querySelector('button');
+  const progress = document.querySelector('input');
+  button.onclick = () => audio.paused ? audio.play() : audio.pause();
+  audio.onplay = () => { button.textContent = 'Ⅱ 暂停'; };
+  audio.onpause = () => { button.textContent = '▶ 播放'; };
+  audio.onended = () => { button.textContent = '↻ 重播'; };
+  audio.ontimeupdate = () => {
+    progress.value = audio.currentTime;
+    document.querySelector('output').textContent = audio.currentTime.toFixed(1) + ' 秒';
+  };
+  progress.oninput = () => { audio.currentTime = Number(progress.value); };
+  speed.onchange = () => { audio.playbackRate = Number(speed.value); };
+  audio.onratechange = () => { speed.value = String(audio.playbackRate); };
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') audio.pause(); }, true);
+</script>
+</html>

@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codex</title>
+<script>
+  document.documentElement.dataset.theme=localStorage.getItem('codex-listen.theme') || 'light';
+</script>
+<style>
+  * {box-sizing:border-box}
+  :root {color-scheme:dark; font:16px/1.55 "Segoe UI","Microsoft YaHei",sans-serif; background:light-dark(#fcfdfd,#0d1416); color:light-dark(#192c30,#eff8f5); --mint:light-dark(#086c59,#91eaca); --dim:light-dark(#556a70,#acbfbd); --line:light-dark(#d4e0df,#304143)}
+  :root[data-theme="light"] {color-scheme:light}
+  body {margin:0; min-height:100svh; display:grid; place-items:center; background:radial-gradient(ellipse at 50% 36%,light-dark(#e1f2ed,#16282a),transparent 65%)}
+  main {width:min(100vw - 32px,460px); padding:32px 0}
+  header,.row,summary,h1,#state,button {display:flex; align-items:center; gap:10px}
+  header,summary {justify-content:space-between}
+  header {padding:0 4px 20px}
+  h1 {margin:0; font-size:22px; font-weight:600}
+  h1 svg {color:var(--mint)}
+  #state {font-size:14px; color:var(--dim); gap:8px}
+  #state::before {content:""; width:7px; height:7px; border-radius:50%; background:light-dark(#af6c13,#e9bc86)}
+  .online #state::before {background:var(--mint); box-shadow:0 0 9px #91eaca55}
+  section {background:light-dark(#ffffff,#182326); border:1px solid var(--line); border-radius:24px; box-shadow:0 20px 52px light-dark(#29464112,#0003)}
+  .player {text-align:center; padding:30px 28px 22px}
+  #wave {height:74px; display:flex; align-items:center; justify-content:center; gap:4px; margin-bottom:20px; mask-image:linear-gradient(90deg,transparent,#000 32%,#000 68%,transparent)}
+  #wave i {flex:1; max-width:4px; background:var(--mint); border-radius:5px; opacity:.85}
+  @media(prefers-reduced-motion:no-preference) {
+    .playing #wave i {animation:wave .6s ease-in-out infinite alternate}
+    @keyframes wave {from {transform:scaleY(.3)} to {transform:scaleY(1)}}
+  }
+  h2 {font-size:24px; margin:0; font-weight:600}
+  p {margin:0; color:var(--dim); font-size:15px}
+  #hint {overflow-wrap:anywhere; margin:8px 0 24px; text-wrap:balance}
+  code {white-space:nowrap; color:var(--mint); font:600 15px Consolas,monospace}
+  button,select {border:1px solid light-dark(#c4d4d1,#405456); background:light-dark(#f3f8f7,#223234); color:inherit; font:inherit; border-radius:12px; padding:10px 12px; cursor:pointer}
+  button {justify-content:center; font-weight:600}
+  button:enabled:hover,summary:hover {filter:brightness(1.14)}
+  button:disabled,select:disabled {opacity:.5; cursor:default}
+  :focus-visible {outline:3px solid var(--mint); outline-offset:4px}
+  #auto {width:100%; font-size:18px; padding:14px; color:light-dark(#ffffff,#0f3028); background:var(--mint); border-color:transparent}
+  #auto[aria-pressed=true] {color:var(--mint); background:light-dark(#e1f4ed,#233d37); border-color:light-dark(#95cbbb,#427a69)}
+  #auto[aria-pressed=true] .start,#auto[aria-pressed=false] .pause,[hidden],p:empty {display:none}
+  #privacy,footer {font-size:13px; color:light-dark(#546b70,#9bb0ae); text-align:center}
+  #privacy {margin-top:14px}
+  #queue,#notice {margin:12px 0 0; overflow-wrap:anywhere}
+  #upNext {max-height:136px; overflow:auto; text-align:left; margin:12px 0 0; padding:0 0 0 28px; font-size:14px; color:var(--dim)}
+  #upNext:empty {display:none}
+  #upNext li {padding:5px 0; overflow-wrap:anywhere}
+  #notice {color:light-dark(#965213,#ffd497)}
+  #stop {margin:12px auto 0; padding:7px 14px; font-size:14px}
+  details {border-top:1px solid var(--line); padding:0 28px}
+  summary {cursor:pointer; list-style:none; padding:18px 0; font-size:15px}
+  summary::-webkit-details-marker {display:none}
+  summary span {margin-left:auto; font-size:14px; color:var(--dim); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; max-width:56%}
+  summary::after {content:""; width:7px; height:7px; border:solid var(--dim); border-width:0 1.5px 1.5px 0; transform:rotate(45deg) translateY(-2px)}
+  details[open] summary::after {transform:rotate(225deg)}
+  label {display:block; min-width:0; color:var(--dim); font-size:14px}
+  select {width:100%; min-width:0; text-overflow:ellipsis; font-size:15px; color:light-dark(#192c30,#eff8f5)}
+  .row, label>select {margin:6px 0 16px}
+  #refresh {flex:none; font-size:15px}
+  .sound {display:grid; grid-template-columns:minmax(0,1fr) 100px; gap:12px}
+  .tools button {flex:1; font-size:14px; padding-inline:4px}
+  a {display:block; color:var(--dim); font-size:13px; text-align:center; padding:0 0 20px}
+  footer {margin-top:18px}
+  @media(max-width:440px) {.player {padding:24px 16px 20px} details {padding:0 16px} #wave {gap:3px} #hint {font-size:14px} .sound {grid-template-columns:minmax(0,1fr) 89px}}
+</style>
+<main>
+  <header>
+    <h1><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M3 15v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="5" height="9" rx="2.5"/><rect x="16" y="12" width="5" height="9" rx="2.5"/>
+    </svg>听 Codex</h1>
+    <span id="state" role="status">正在连接</span>
+  </header>
+  <section>
+    <div class="player">
+      <div id="wave" aria-hidden="true"></div>
+      <h2 id="message" role="status">正在连接</h2>
+      <p id="hint"></p>
+      <button id="auto" aria-pressed="false" disabled>
+        <svg width="20" height="20" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+          <path class="start" d="M5 3q0-2 2-1l11 7q1 1 0 2L7 18q-2 1-2-1Z"/>
+          <rect class="pause" x="3" y="3" width="14" height="14" rx="3"/>
+        </svg>
+        <span id="action">开始收听</span>
+      </button>
+      <button id="stop" disabled hidden>跳过这条</button>
+      <p id="queue" role="status"></p>
+      <ol id="upNext" aria-label="接下来播放"></ol>
+      <p id="notice" role="status"></p>
+      <p id="privacy"></p>
+    </div>
+    <details>
+      <summary>播放设置<span id="preset"></span></summary>
+      <label for="thread">收听范围</label>
+      <div class="row">
+        <select id="thread" autocomplete="off" disabled><option value="">正在读取会话…</option></select>
+        <button id="refresh" disabled>刷新</button>
+      </div>
+      <div class="sound">
+        <label>音色
+          <select id="voice" autocomplete="off">
+            <optgroup label="在线" id="edge">
+              <option value="Xiaoxiao">晓晓</option>
+              <option value="Yunxi">云希</option>
+              <option value="Yunyang">云扬</option>
+            </optgroup>
+            <optgroup label="本机中文语音" id="local"></optgroup>
+          </select>
+        </label>
+        <label>倍速
+          <select id="speed" autocomplete="off">
+            <option value="0.8">0.8×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.15">1.15×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="1.75">1.75×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+      </div>
+      <label>朗读方式
+        <select id="smart" autocomplete="off" disabled>
+          <option value="plain">直接朗读原文</option>
+          <option value="smart" selected>智能朗读 · CPA 改写，额外消耗额度</option>
+        </select>
+      </label>
+      <div class="row tools">
+        <button id="test" disabled>耳机试音</button>
+        <button id="again" disabled>重播最近回答</button>
+      </div>
+      <a href="/marin" target="_blank" rel="noopener noreferrer">试听 OpenAI Marin 中文样本 ↗</a>
+    </details>
+  </section>
+  <footer>此浏览器会记住收听状态，按 Esc 可停止收听</footer>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const synth = window.speechSynthesis;
+  const auto = $('auto'), select = $('voice'), message = $('message');
+  const thread = $('thread'), refresh = $('refresh');
+  const smart = $('smart'), speed = $('speed');
+  const voiceOnly = () => thread.value === 'selected';
+  const all = () => voiceOnly() || thread.value === 'all';
+  const rewriteEnabled = () => smart.value === 'smart';
+  const storageKey = 'codex-listen.preferences';
+  const pageVersion = '{{page_version}}';
+  const upgrade = history.state?.upgrade;
+  if (upgrade) history.replaceState(null, '');
+  const tabs = new BroadcastChannel(storageKey);
+  const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+  let listening = upgrade?.listening ?? saved.listening ?? false, disconnected = false, reconnectTimer;
+  let scope = saved.scope || '', voice = saved.voice || select.value;
+  if (saved.speed) speed.value = saved.speed;
+  if (saved.smart) smart.value = saved.smart;
+  let waiting = [], active, socket;
+  let voices = [], online = false, latest, playback = 0, closeAudio, edgePlayer;
+  const isEdge = () => select.selectedOptions[0]?.parentNode === $('edge');
+
+  function remember() {
+    localStorage.setItem(storageKey, JSON.stringify({
+      listening, scope, voice, speed: speed.value, smart: smart.value
+    }));
+  }
+
+  // 重复运行 listen 会新开标签页。验证链接后再接管播放，避免两页重复合成。
+  function takeOver() {
+    tabs.postMessage('mute');
+    reportMode();
+  }
+  tabs.onmessage = () => mute();
+
+  const heights = [4,6,8,5,9,14,9,5,10,22,15,9,18,33,24,16,12,22,36,54,44,28,18,24,48,68,50,31,18,13,24,40,58,44,30,13,18,29,19,10,8,15,21,14,6,10,5,8,4];
+  heights.forEach((height,i) => {
+    const bar = document.createElement('i');
+    bar.style.height = height + 'px';
+    bar.style.animationDelay = -(i * .17) + 's';
+    $('wave').append(bar);
+  });
+
+  function controls() {
+    const available = online && (isEdge() || Boolean(select.value));
+    const playing = !$('stop').disabled;
+    document.body.classList.toggle('online', online);
+    document.body.classList.toggle('playing', playing);
+    $('test').disabled = !available || playing;
+    $('again').disabled = !available || !latest?.text || playing;
+    $('again').textContent = voiceOnly() ? '重播全局最新回答' : '重播最近回答';
+    $('stop').hidden = !playing || !listening;
+    $('queue').textContent = active?.source
+      ? active.label + (waiting.length ? ' · 另有 ' + waiting.length + ' 条排队' : '')
+      : active ? thread.selectedOptions[0]?.text : '';
+    $('upNext').replaceChildren(...waiting.map(answer=>{
+      const item=document.createElement('li');
+      item.textContent=answer.label;
+      return item;
+    }));
+    auto.disabled = !listening && !available && !disconnected;
+    auto.setAttribute('aria-pressed', listening || playing);
+    $('action').textContent = listening ? '停止收听' : disconnected ? '重新连接'
+      : playing ? '停止播放' : '开始收听';
+    smart.disabled = !online;
+    $('preset').textContent = [select.selectedOptions[0]?.text, speed.selectedOptions[0].text,
+      rewriteEnabled() ? '智能朗读' : ''].filter(Boolean).join(' · ');
+    document.dispatchEvent(new Event('playerstate'));
+    $('privacy').textContent = (rewriteEnabled() ? 'CPA 改写正文会消耗额度。' : '')
+      + (isEdge() ? '朗读文本由微软 Edge 合成语音' : '语音由本机合成');
+    if (!online) return;
+    if (!select.value) {
+      message.textContent = '等待本机音色';
+      $('hint').textContent = '如果音色不可用，请在播放设置中重新选择。';
+    } else if (playing) {
+      $('hint').textContent = active ? (listening ? '跳过这条后，继续收听新回答。' : '正在重播最近回答') : '耳机试音';
+    } else if (voiceOnly()) {
+      message.textContent = listening ? '等待新回答' : '只听指定会话';
+      $('hint').innerHTML = listening
+        ? '在 Codex 输入 <code>$voice</code> 开启，输入 <code>$voice 停止</code> 关闭。'
+        : '开始后，在想听的 Codex 会话中输入 <code>$voice</code>';
+    } else {
+      message.textContent = listening ? '等待新回答' : all() ? '收听全部会话' : '收听单个会话';
+      $('hint').textContent = all() ? '自动朗读当前和新开的主会话，直到你停止收听。'
+        : thread.selectedOptions[0].text;
+    }
+  }
+  function loadVoices() {
+    voices = (synth?.getVoices() || []).filter(v => v.localService && /^zh[-_]/i.test(v.lang));
+    voices.sort((a,b) => Number(/^zh-CN/i.test(b.lang)) - Number(/^zh-CN/i.test(a.lang)));
+    $('local').replaceChildren(...voices.map(v => new Option(v.name, v.voiceURI)));
+    if (!voices.length) {
+      const missing = new Option('未检测到本机中文语音', '');
+      missing.disabled = true;
+      $('local').append(missing);
+    }
+    select.value = voice;
+    controls();
+    playNext();
+  }
+  function release(answer) {
+    // 重播和排队仍需原回答的凭据。只在最后一处引用释放后通知服务端。
+    if (answer?.source && !answer.manual && answer !== latest && answer !== active && !waiting.includes(answer)
+        && socket.readyState === WebSocket.OPEN) socket.send(answer.id);
+  }
+  function stop() {
+    playback++;
+    synth?.cancel();
+    closeAudio?.();
+    closeAudio = null;
+    edgePlayer = null;
+    $('stop').disabled = true;
+    const previous = active;
+    active = null;
+    release(previous);
+    controls();
+  }
+  function playNext() {
+    if (listening && select.value && waiting.length && $('stop').disabled) speak(waiting.shift());
+  }
+  function canRead(answer) {
+    return listening && (answer.autoRead ?? !voiceOnly());
+  }
+  function reportMode() {
+    if (online && socket.readyState === WebSocket.OPEN) {
+      socket.send(listening ? (voiceOnly() ? 'selected' : 'auto') : 'muted');
+    }
+  }
+  function stopThread(id) {
+    // 只丢弃该会话的排队内容，手动重播仍可使用最近回答。
+    const removed = waiting.filter(answer => answer.source === id);
+    waiting = waiting.filter(answer => answer.source !== id);
+    removed.forEach(release);
+    if (active && (active.source ?? thread.value) === id) {
+      stop();
+      playNext();
+    }
+    controls();
+  }
+  function clearPlayback() {
+    waiting.splice(0).forEach(release);
+    stop();
+    $('notice').textContent = '';
+  }
+  function mute() {
+    listening = false;
+    reportMode();
+    clearPlayback();
+    if (disconnected) $('hint').textContent = '已停止收听，正在恢复连接。';
+  }
+  function stopListening() {
+    mute();
+    tabs.postMessage('mute');
+    remember();
+  }
+  select.onchange = () => {
+    voice = select.value;
+    remember();
+    stop();
+    playNext();
+  };
+  speed.onchange = () => {
+    remember();
+    if (edgePlayer) edgePlayer.playbackRate = Number(speed.value);
+    controls();
+  };
+  smart.onchange = () => {
+    remember();
+    if (!$('stop').disabled) stop();
+    playNext();
+    $('notice').textContent = '';
+    controls();
+  };
+  function requestSpeech(voice, turn, rewrite, current, receive, finish, failed) {
+    const ws = new WebSocket('ws://' + location.host + '/speech');
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      if (current !== playback) return;
+      ws.send(location.hash.slice(1));
+      ws.send(voice + ' ' + turn + (rewrite ? ' smart' : ''));
+    };
+    ws.onmessage = event => {
+      if (current !== playback) return;
+      if (typeof event.data !== 'string') return receive(event.data);
+      const data = JSON.parse(event.data);
+      if (data.fallback) $('notice').textContent = '口语化失败或超时，本次改读原文。';
+      if (voice === 'local') receive(data.text);
+      else message.textContent = '正在合成 Edge 语音…';
+    };
+    ws.onclose = event => {
+      if (current !== playback) return;
+      if (event.code !== 1000) failed();
+      else finish();
+    };
+    return ws;
+  }
+  function streamSpeech(turn, rewrite, current, done, failed) {
+    const player = edgePlayer = new Audio();
+    player.defaultPlaybackRate = player.playbackRate = Number(speed.value);
+    const source = new MediaSource();
+    const url = URL.createObjectURL(source);
+    let ws;
+    closeAudio = () => {
+      ws?.close();
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+      URL.revokeObjectURL(url);
+    };
+    source.onsourceopen = () => {
+      if (current !== playback) return;
+      const buffer = source.addSourceBuffer('audio/mpeg');
+      const queue = [];
+      let finished = false;
+      // MP3 按到达顺序写入，最后一块追加完毕后才能结束媒体流。
+      function append() {
+        if (current !== playback || buffer.updating) return;
+        if (queue.length) buffer.appendBuffer(queue.shift());
+        // 关闭连接和最后一次 updateend 都会到这里，只结束一次媒体流。
+        else if (finished && source.readyState === 'open') source.endOfStream();
+      }
+      buffer.onupdateend = append;
+      buffer.onerror = failed;
+      ws = requestSpeech(select.value, turn, rewrite, current,
+        bytes => { queue.push(bytes); append(); },
+        () => { finished = true; append(); }, failed);
+    };
+    player.onplaying = () => {
+      if (current === playback) message.textContent = '正在朗读…';
+    };
+    player.onerror = failed;
+    player.onended = done;
+    player.src = url;
+    player.play().catch(failed);
+  }
+  function speak(answer) {
+    stop();
+    active = answer;
+    const current = playback;
+    function done() {
+      if (current !== playback) return;
+      stop();
+      playNext();
+    }
+    function failed(error) {
+      if (current !== playback) return;
+      if (error?.name === 'NotAllowedError' || error?.error === 'not-allowed') {
+        if (listening && active?.source) waiting.unshift(active);
+        listening = false;
+        reportMode();
+        stop();
+        $('notice').textContent = '浏览器限制自动播放，请点击「开始收听」恢复。';
+        return;
+      }
+      stop();
+      $('notice').textContent = isEdge()
+        ? 'Edge 朗读失败，请重试或在播放设置中切换音色。'
+        : '朗读失败，请检查本机语音和耳机，再试音。';
+      playNext();
+    }
+    $('stop').disabled = false;
+    $('notice').textContent = '';
+    controls();
+    const rewrite = rewriteEnabled() && Boolean(answer);
+    if (rewrite) message.textContent = '正在生成口语稿…';
+    if (isEdge()) {
+      if (!window.MediaSource?.isTypeSupported('audio/mpeg')) return failed();
+      if (!rewrite) message.textContent = '正在合成 Edge 语音…';
+      return streamSpeech(answer?.id ?? 'test', rewrite, current, done, failed);
+    }
+    if (rewrite) {
+      const ws = requestSpeech('local', answer.id, true, current, readLocal, () => {}, failed);
+      closeAudio = () => ws.close();
+    } else readLocal(answer?.text ?? '耳机试音。你可以回到终端，继续打字。');
+
+    function readLocal(plain) {
+      message.textContent = '正在朗读…';
+      const voice = voices.find(v => v.voiceURI === select.value);
+      if (!voice) return failed();
+      // 短句依次播放，停止后旧回调不能继续读下一句。
+      const chunks = plain.match(/[^。！？；]{1,75}[。！？；]?/gu) || [];
+      function next() {
+        if (current !== playback) return;
+        if (!chunks.length) return done();
+        const part = new SpeechSynthesisUtterance(chunks.shift());
+        part.voice = voice;
+        part.lang = voice.lang;
+        part.rate = Number(speed.value);
+        part.onend = next;
+        part.onerror = failed;
+        synth.speak(part);
+      }
+      next();
+    }
+  }
+  $('test').onclick = () => speak();
+  $('again').onclick = () => speak(latest);
+  $('stop').onclick = () => {
+    stop();
+    playNext();
+  };
+  auto.onclick = () => {
+    if (listening || !$('stop').disabled) return stopListening();
+    if (disconnected) return connect(scope);
+    listening = true;
+    remember();
+    $('notice').textContent = '';
+    takeOver();
+    controls();
+    playNext();
+  };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') stopListening(); });
+  synth?.addEventListener('voiceschanged', loadVoices);
+  loadVoices();
+
+  function clearSession() {
+    online = false;
+    latest = null;
+    $('notice').textContent = '';
+    clearPlayback();
+  }
+  function connect(id) {
+    clearTimeout(reconnectTimer);
+    disconnected = false;
+    auto.hidden = false;
+    if (socket) {
+      clearSession();
+      socket.close();
+    }
+    thread.disabled = refresh.disabled = true;
+    $('state').textContent = message.textContent = '正在连接';
+    $('hint').textContent = '';
+    const ws = new WebSocket('ws://' + location.host + '/stream');
+    socket = ws;
+    ws.onopen = () => {
+      if (socket !== ws) return;
+      ws.send(location.hash.slice(1));
+      ws.send(id === 'selected' ? 'all' : id);
+    };
+    ws.onmessage = event => {
+      if (socket !== ws) return;
+      const data = JSON.parse(event.data);
+      if (data.stopThread) return stopThread(data.stopThread);
+      if (data.choices) {
+        if (data.version !== pageVersion) {
+          // 只在本标签页的这次更新中接续草稿，不把正文写入长期偏好。
+          const state = {listening};
+          document.dispatchEvent(new CustomEvent('beforeupgrade', {detail:state}));
+          history.replaceState({upgrade:state}, '');
+          // 导航完成前仍可能收到紧随会话列表的首批回答，留给新版页面处理。
+          ws.onmessage = null;
+          location.reload();
+          return;
+        }
+        const options = Object.entries(data.choices).map(([key, label]) => new Option(label, key));
+        const count = options.length;
+        options.unshift(new Option('仅 $voice 开启的会话', 'selected'), new Option('全部主会话（' + count + '）', 'all'));
+        thread.disabled = false;
+        refresh.disabled = false;
+        if (data.thread === 'all') {
+          $('state').textContent = online ? '已连接' : '正在连接';
+          waiting = waiting.filter(answer => data.choices[answer.source]);
+          if (latest && !data.choices[latest.source]) latest = null;
+          if (active?.source && !data.choices[active.source]) {
+            stop();
+            playNext();
+          }
+        } else if (!data.thread) {
+          clearSession();
+          $('state').textContent = '未选择会话';
+          message.textContent = '请选择会话';
+          $('hint').textContent = '在播放设置中选择收听范围。';
+          $('notice').textContent = '';
+          document.querySelector('details').open = true;
+          const hint = new Option('请选择会话', '');
+          hint.disabled = true;
+          options.unshift(hint);
+        }
+        thread.replaceChildren(...options);
+        thread.value = data.thread === 'all' && id === 'selected' ? 'selected' : data.thread || '';
+        if (thread.value) scope = thread.value;
+        thread.title = thread.selectedOptions[0].text;
+        controls();
+        return;
+      }
+      if (!online) {
+        online = true;
+        if (listening) takeOver();
+      }
+      if (data.answers) {
+        $('state').textContent = '已连接';
+        for (const answer of data.answers) {
+          answer.label = Array.from(thread.options).find(o => o.value === answer.source).text;
+          const previous = latest;
+          latest = answer;
+          if (!data.initial && canRead(answer)) waiting.push(answer);
+          release(previous);
+        }
+        playNext();
+        controls();
+        return;
+      }
+      $('state').textContent = ({inProgress:'正在处理',failed:'执行失败',interrupted:'已中断'})[data.status] || '已连接';
+      // 每次连接的首条回答只供重播，刷新会话列表也不改变朗读进度。
+      if (select.value && canRead(data) && latest && data.text && data.id !== latest.id) speak(data);
+      latest = data;
+      controls();
+    };
+    ws.onclose = event => {
+      if (socket !== ws) return;
+      disconnected = true;
+      clearSession();
+      thread.disabled = true;
+      refresh.disabled = false;
+      $('state').textContent = '未连接';
+      message.textContent = event.code === 1008 ? '播放链接已失效' : '连接已断开';
+      $('hint').textContent = event.code === 1008 ? '请用带密钥的完整书签打开。' : '请检查 SSH 隧道并重新连接。';
+      if (event.code === 1008) auto.hidden = true;
+      else {
+        $('hint').textContent = listening ? '正在自动重连，连上后继续收听新回答。' : '正在自动重连，收听保持关闭。';
+        reconnectTimer = setTimeout(() => connect(scope), 3000);
+      }
+    };
+  }
+  thread.onchange = () => {
+    scope = thread.value;
+    remember();
+    connect(scope);
+  };
+  refresh.onclick = () => {
+    if (socket.readyState === WebSocket.OPEN) socket.send('refresh');
+    else connect(scope);
+  };
+  connect(scope);
+  window.addEventListener('pagehide', () => {
+    clearTimeout(reconnectTimer);
+    mute();
+    socket.onclose = null;
+    socket.close();
+  });
+</script>
+<!--CHAT-->
+</html>

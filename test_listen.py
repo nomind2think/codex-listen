@@ -1,0 +1,504 @@
+"""验证本机转发和在线朗读边界，不访问真实会话或语音服务。"""
+
+import asyncio
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+import listen
+
+
+class PlayerOriginTest(unittest.IsolatedAsyncioTestCase):
+    def test_installed_port_overrides_wsl_default(self):
+        """新安装避开常用的 8766 隧道，之后从本机配置读取端口。"""
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.object(listen.Path, "home", return_value=home):
+            self.assertEqual(listen._installed_port(), 8767)
+            config = home / ".config/codex-listen"
+            config.mkdir(parents=True)
+            (config / "port").write_text("18767\n")
+            self.assertEqual(listen._installed_port(), 18767)
+
+    def test_saved_token_survives_restart_and_rejects_empty_file(self):
+        """固定对话密钥保持原链接有效，空文件不能用于鉴权。"""
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = home / "codex-listen-8766.chat.key"
+        original = "t" * 32
+        path.write_text(original + "\n")
+        self.assertEqual(listen._link_token(path), original)
+        path.write_text("\n")
+        with self.assertRaises(ValueError):
+            listen._link_token(path)
+
+    async def test_wsl_loopback_origins_follow_selected_port(self):
+        """同一条 WSL 隧道可从两个本机地址访问，其他来源不能读会话。"""
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (home / ".codex").mkdir()
+        with (
+            patch.object(listen.Path, "home", return_value=home),
+            patch("sys.argv", ["listen.py", "--port", "8766"]),
+            patch.object(listen, "serve") as serve,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            await listen.main()
+
+        self.assertEqual(serve.call_args.args[1:3], ("127.0.0.1", 8766))
+        self.assertCountEqual(
+            serve.call_args.kwargs["origins"],
+            ["http://127.0.0.1:8766", "http://localhost:8766"],
+        )
+        self.assertIn("http://127.0.0.1:8766/#", output.getvalue())
+        self.assertFalse((home / ".codex/codex-listen-8766.sock").exists())
+
+
+class VoiceTest(unittest.IsolatedAsyncioTestCase):
+    async def test_restart_keeps_thread_switches_only(self):
+        """重启恢复各会话的长期选择，不保留单轮例外、标题或朗读内容。"""
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "voice.json"
+        voice = listen._Voice(path)
+        await voice.command("a", "on")
+        voice.turns["a"] = {"now": False}
+        await voice.command("b", "off")
+        self.assertEqual(json.loads(path.read_text()), {"a": True, "b": False})
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        restarted = listen._Voice(path)
+        self.assertTrue(restarted.policy("a", "now"))
+        self.assertFalse(restarted.policy("b", "next"))
+        self.assertIsNone(restarted.policy("new", "first"))
+
+    async def test_turn_overrides_only_its_thread_and_turn(self):
+        """单轮例外不能被首个页面消耗，也不能跨轮或跨会话生效。"""
+        voice = listen._Voice()
+        self.assertIn("未连接", await voice.command("a", "on"))
+        await voice.command("b", "off")
+        result = {"data": [{"id": "now", "status": "inProgress"}]}
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_read", return_value=result) as read,
+        ):
+            await voice.command("a", "skip")
+            await voice.command("b", "once")
+            self.assertEqual(read.call_args.kwargs, {"threadId": "b", "limit": 1})
+        for _ in range(2):
+            self.assertFalse(voice.policy("a", "now"))
+            self.assertTrue(voice.policy("b", "now"))
+        self.assertTrue(voice.policy("a", "later"))
+        self.assertFalse(voice.policy("b", "later"))
+        self.assertIsNone(voice.policy("c", "now"))
+
+    async def test_no_current_turn_does_not_change_future_answers(self):
+        voice = listen._Voice()
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_read", return_value={"data": [_turn("old", 1)]}),
+        ):
+            self.assertIn("失败", await voice.command("a", "once"))
+        self.assertIsNone(voice.policy("a", "old"))
+        self.assertIsNone(voice.policy("a", "next"))
+
+    async def test_off_cancels_once_before_the_answer_arrives(self):
+        """同一轮追加停止指令时，尚未送到网页的单次朗读也应撤销。"""
+        voice = listen._Voice()
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(
+                listen,
+                "_read",
+                return_value={"data": [{"id": "now", "status": "inProgress"}]},
+            ),
+        ):
+            await voice.command("a", "once")
+            await voice.command("b", "once")
+        await voice.command("a", "off")
+        self.assertFalse(voice.policy("a", "now"))
+        self.assertTrue(voice.policy("b", "now"))
+
+    async def test_status_reflects_web_page_selection_and_mute(self):
+        voice = listen._Voice()
+        page = AsyncMock()
+        voice.pages[page] = ("b", "auto")
+        self.assertIn("未选中", await voice.command("a", "status"))
+        voice.pages[page] = ("all", "selected")
+        self.assertIn("不会自动朗读", await voice.command("a", "status"))
+        self.assertIn("已允许", await voice.command("a", "on"))
+        voice.pages[page] = ("all", "muted")
+        self.assertIn("已静音", await voice.command("a", "on"))
+        self.assertEqual(voice.pages[page], ("all", "muted"))
+
+
+class SessionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_choices_only_include_direct_main_threads(self):
+        """临时会话即使允许直接输入，也不能加入需要读取历史的播放列表。"""
+        threads = {
+            "older": (1, None, True),
+            "newer": (2, None, True),
+            "child": (3, "newer", True),
+            "other": (4, None, False),
+            "temporary": (5, None, True),
+        }
+
+        async def read(client, method, *, threadId, includeTurns):
+            self.assertEqual(method, "thread/read")
+            self.assertFalse(includeTurns)
+            updated, parent, direct = threads[threadId]
+            return {
+                "thread": {
+                    "updatedAt": updated,
+                    "parentThreadId": parent,
+                    "canAcceptDirectInput": direct,
+                    "ephemeral": threadId == "temporary",
+                    "cwd": "/projects/demo",
+                    "name": "会话标题" if threadId == "older" else None,
+                    "preview": "测试\n标题",
+                }
+            }
+
+        with patch.object(listen, "_read", read):
+            choices = await listen._choices(AsyncMock(), set(threads))
+        self.assertEqual(list(choices), ["newer", "older"])
+        self.assertEqual(choices["newer"], "demo · 测试 标题  [newer]")
+        self.assertEqual(choices["older"], "demo · 会话标题  [older]")
+
+    async def test_unlisted_session_does_not_read_any_answers(self):
+        """无效选择不能读取指定会话，也不自动切到列表中的其他会话。"""
+        browser = AsyncMock()
+        browser.close_code = None
+        browser.recv.side_effect = ConnectionError
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_loaded_ids", return_value={"main", "child"}),
+            patch.object(listen, "_choices", return_value={"main": "主会话"}),
+            patch.object(listen, "_latest") as latest,
+            self.assertRaises(ConnectionError),
+        ):
+            await listen._stream(browser, "child", {}, listen._Voice(), "v1")
+        latest.assert_not_awaited()
+        self.assertIsNone(json.loads(browser.send.await_args.args[0])["thread"])
+
+    async def test_refresh_keeps_key_until_session_disappears(self):
+        """刷新时保留当前回答的凭据，会话消失后立即撤销。"""
+        browser = AsyncMock()
+        browser.close_code = None
+        playable = {}
+        snapshots = []
+
+        async def refresh():
+            snapshots.append(playable.copy())
+            if len(snapshots) == 3:
+                browser.close_code = 1000
+            return "refresh"
+
+        browser.recv.side_effect = refresh
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(
+                listen, "_loaded_ids", side_effect=[{"main"}, {"main"}, set()]
+            ),
+            patch.object(
+                listen,
+                "_choices",
+                side_effect=[{"main": "标题"}, {"main": "新标题"}, {}],
+            ),
+            patch.object(
+                listen,
+                "_latest",
+                side_effect=[("completed", "a", "正文"), ("inProgress", "a", "正文")],
+            ),
+        ):
+            await listen._stream(browser, "main", playable, listen._Voice(), "v1")
+        versions = [
+            data["version"]
+            for call in browser.send.await_args_list
+            if "choices" in (data := json.loads(call.args[0]))
+        ]
+        self.assertEqual(versions, ["v1"] * 3)
+        self.assertEqual(
+            list(snapshots[0].values()), [listen._Answer("main", "a", False)]
+        )
+        self.assertEqual(snapshots[0], snapshots[1])
+        self.assertEqual(snapshots[2], {})
+
+
+def _turn(key: str, completed: int) -> dict:
+    return {
+        "id": key,
+        "status": "completed",
+        "completedAt": completed,
+        "items": [{"type": "agentMessage", "phase": "final_answer", "text": key}],
+    }
+
+
+class AllSessionsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_merge_by_completion_time_and_ignore_old_answers(self):
+        """初始快照和恢复会话不补播，跨会话按完成时间排序，连续回答不漏读。"""
+        seen = {}
+        choices = {"a": "甲", "b": "乙"}
+        turns = {"a": [_turn("a0", 1)], "b": [_turn("b0", 2)]}
+
+        async def read(client, method, *, threadId, limit, cursor):
+            start = cursor or 0
+            rows = turns[threadId]
+            end = start + limit
+            return {
+                "data": rows[start:end],
+                "nextCursor": end if len(rows) > end else None,
+            }
+
+        with patch.object(listen, "_read", read):
+            client = AsyncMock()
+            snapshot = await listen._collect(client, choices, seen, 10, True)
+            self.assertEqual([row[2] for row in snapshot], ["b0"])
+            turns["a"][:0] = [_turn("a2", 14), _turn("a1", 12)]
+            turns["b"].insert(0, _turn("b1", 11))
+            choices.update(c="丙", d="丁")
+            turns["c"] = [_turn("c1", 13), _turn("c0", 3)]
+            turns["d"] = [_turn("d0", 4)]
+            updates = await listen._collect(client, choices, seen, 10, False)
+            self.assertEqual([row[2] for row in updates], ["b1", "a1", "c1", "a2"])
+            self.assertEqual(
+                await listen._collect(client, choices, seen, 10, False), []
+            )
+            # 恢复的历史记录里已找不到上次的最新轮次。
+            turns["a"] = [_turn("a0", 1)]
+            self.assertEqual(
+                await listen._collect(client, choices, seen, 15, False), []
+            )
+
+    async def test_queued_answer_speaks_only_original_text(self):
+        """同一会话又有回答时，仍只合成排队的原回答正文。"""
+        browser = AsyncMock()
+        browser.recv.return_value = "Xiaoxiao pending"
+        pages = [
+            {"data": [_turn("新回答", 3), _turn("第二条", 2)], "nextCursor": "next"},
+            {"data": [_turn("原回答", 1)], "nextCursor": None},
+        ]
+
+        async def audio():
+            yield {"type": "audio", "data": b"mp3"}
+
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_read", side_effect=pages),
+            patch.object(listen.edge_tts, "Communicate") as tts,
+        ):
+            tts.return_value.stream.return_value = audio()
+            await listen._speak(
+                browser, {"pending": listen._Answer("main", "原回答", True)}
+            )
+            self.assertEqual(tts.call_args.args[0], "原回答")
+            browser.send.assert_awaited_once_with(b"mp3")
+
+
+class EdgeSpeechTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_selected_final_text_is_spoken(self):
+        """当前轮未完成，重播只使用上一轮的最终正文，不把代码和链接送去合成。"""
+        message = {
+            "type": "agentMessage",
+            "phase": "final_answer",
+            "text": "**结果**\n```sql\nSELECT 1\n```\n[详情](https://example.org)",
+        }
+        turns = [
+            {"id": "new", "status": "inProgress", "items": [message]},
+            {"id": "old", "status": "completed", "items": [message]},
+        ]
+        browser = AsyncMock()
+        browser.recv.return_value = "Xiaoxiao valid"
+        playable = {
+            "valid": listen._Answer("thread", "old", False),
+            "stale": listen._Answer("thread", "expired", False),
+        }
+
+        async def audio():
+            yield {"type": "audio", "data": b"mp3"}
+
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_read", return_value={"data": turns}),
+            patch.object(listen.edge_tts, "Communicate") as tts,
+        ):
+            tts.return_value.stream.return_value = audio()
+            await listen._speak(browser, playable)
+            self.assertEqual(tts.call_args.args[0], "结果 代码请在终端查看。 详情")
+            self.assertEqual(tts.call_args.kwargs["voice"], "zh-CN-XiaoxiaoNeural")
+            browser.send.assert_awaited_once_with(b"mp3")
+
+            for key in ("old", "stale"):
+                browser.recv.return_value = f"Xiaoxiao {key}"
+                await listen._speak(browser, playable)
+            self.assertEqual(browser.close.await_count, 2)
+            tts.assert_called_once()
+
+
+class ResponsesTest(unittest.IsolatedAsyncioTestCase):
+    """用回环 HTTP 服务验证 CPA 请求，不读取开发机的实际凭据。"""
+
+    async def asyncSetUp(self):
+        async def respond(request):
+            self.authorization = request.headers.get("Authorization")
+            self.payload = await request.json()
+            return web.json_response(self.result, status=self.status)
+
+        app = web.Application()
+        app.router.add_post("/v1/responses", respond)
+        server = TestServer(app)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        self.status = 200
+        self.result = {}
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(listen.Path, "home", return_value=home))
+        config = home / ".codex"
+        config.mkdir()
+        (config / "config.toml").write_text(
+            'model = "test-model"\nmodel_provider = "test"\n'
+            f'[model_providers.test]\nbase_url = "{server.make_url("/v1/")}"\n'
+        )
+        (config / "auth.json").write_text('{"OPENAI_API_KEY":"test-key"}')
+
+    async def test_standalone_request_reads_only_assistant_text(self):
+        """只提交本条正文和口语化指令，跳过推理项，按顺序拼接输出文本。"""
+        self.result = {
+            "status": "completed",
+            "output": [
+                {"type": "reasoning"},
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "output_text", "text": "**已完成**。"},
+                        {"type": "output_text", "text": "尚未部署。"},
+                    ],
+                },
+            ],
+        }
+        self.assertEqual(await listen._rewrite("测试正文"), "已完成。 尚未部署。")
+        self.assertEqual(self.authorization, "Bearer test-key")
+        self.assertEqual(
+            self.payload,
+            {
+                "model": "test-model",
+                "instructions": listen.PROMPT,
+                "input": "测试正文",
+                "reasoning": {"effort": "low"},
+                "store": False,
+                "stream": False,
+            },
+        )
+
+    async def test_incomplete_or_http_error_uses_original_text(self):
+        """响应截断或网关报错时，不把部分结果、错误正文或密钥当作口语稿。"""
+        self.result = {
+            "status": "incomplete",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "截断文本"}],
+                }
+            ],
+        }
+        self.assertEqual(await listen._rewrite("原文"), "")
+        self.status = 503
+        self.result = {"error": "网关错误"}
+        browser = AsyncMock()
+        browser.wait_closed.side_effect = asyncio.Event().wait
+        with redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(await listen._prepare_script(browser, "原文"), "")
+        self.assertNotIn("test-key", log.getvalue())
+        self.assertNotIn("网关错误", log.getvalue())
+
+
+class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_smart_play_rewrites_and_replay_reuses_script(self):
+        """试音和普通播放不触发改写，同一回答的本机与在线重播共用口语稿。"""
+        playable = {"key": listen._Answer("thread", "a", False)}
+        browser = AsyncMock()
+        browser.close_code = None
+        browser.wait_closed.side_effect = asyncio.Event().wait
+
+        async def audio():
+            yield {"type": "audio", "data": b"mp3"}
+
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_latest", return_value=("completed", "a", "原回答")),
+            patch.object(listen, "_rewrite", return_value="口语稿") as rewrite,
+            patch.object(listen.edge_tts, "Communicate") as tts,
+        ):
+            tts.return_value.stream.side_effect = audio
+            for command in ("Xiaoxiao test", "Xiaoxiao key"):
+                browser.recv.return_value = command
+                await listen._speak(browser, playable)
+            rewrite.assert_not_awaited()
+            browser.recv.return_value = "local key smart"
+            await listen._speak(browser, playable)
+            self.assertEqual(
+                json.loads(browser.send.await_args.args[0]),
+                {"fallback": False, "text": "口语稿"},
+            )
+            self.assertEqual(tts.call_count, 2)
+            browser.recv.return_value = "Xiaoxiao key smart"
+            await listen._speak(browser, playable)
+            self.assertEqual(tts.call_args.args[0], "口语稿")
+            browser.recv.return_value = "Xiaoxiao key"
+            await listen._speak(browser, playable)
+            self.assertEqual(tts.call_args.args[0], "原回答")
+            rewrite.assert_awaited_once_with("原回答")
+
+    async def test_timeout_falls_back_without_caching_failure(self):
+        """改写超时仅影响本次播放，页面提示后读原文。"""
+        browser = AsyncMock()
+        browser.close_code = None
+        browser.wait_closed.side_effect = asyncio.Event().wait
+        browser.recv.return_value = "local key smart"
+        answer = listen._Answer("thread", "a", False)
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_latest", return_value=("completed", "a", "原回答")),
+            patch.object(listen, "_rewrite", side_effect=TimeoutError),
+            redirect_stdout(io.StringIO()),
+        ):
+            await listen._speak(browser, {"key": answer})
+        self.assertEqual(
+            json.loads(browser.send.await_args.args[0]),
+            {"fallback": True, "text": "原回答"},
+        )
+        self.assertFalse(answer.script)
+
+    async def test_disconnect_cancels_rewrite_before_edge(self):
+        """改写期间跳过回答时终止任务，不再发送给语音服务。"""
+        browser = AsyncMock()
+        browser.recv.return_value = "Xiaoxiao key smart"
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def rewrite(text):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        async def disconnect():
+            await started.wait()
+            browser.close_code = 1000
+
+        browser.wait_closed.side_effect = disconnect
+        with (
+            patch.object(listen, "_codex"),
+            patch.object(listen, "_latest", return_value=("completed", "a", "原回答")),
+            patch.object(listen, "_rewrite", rewrite),
+            patch.object(listen.edge_tts, "Communicate") as tts,
+        ):
+            await listen._speak(browser, {"key": listen._Answer("thread", "a", False)})
+        self.assertTrue(stopped.is_set())
+        tts.assert_not_called()
+        browser.send.assert_not_awaited()

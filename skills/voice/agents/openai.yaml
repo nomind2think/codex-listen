@@ -1,0 +1,4 @@
+interface:
+  display_name: "控制回答朗读"
+  short_description: "按当前 Codex 会话或单次回答开启、关闭或查询朗读状态"
+  default_prompt: "$voice"

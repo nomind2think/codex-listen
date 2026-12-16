@@ -1,0 +1,509 @@
+<style>
+  body {--top:66px; display:grid; grid-template-rows:var(--top) minmax(0,1fr); height:100dvh; place-items:normal; background:light-dark(#fcfdfd,#101719); font-size:15px; overflow:hidden}
+  #app[hidden],#listenView[hidden] {display:none}
+  #app {width:100%; display:grid; grid-template-columns:280px minmax(0,1fr); min-height:0}
+  #app button,#topbar button {font-size:14px; font-weight:500; padding:8px 12px; border:1px solid transparent; border-radius:10px; gap:7px; color:light-dark(#385456,#c1cfcd); background:transparent}
+  #app button:enabled:hover,#topbar button:enabled:hover {background:light-dark(#e4eeec,#233135)}
+  #app svg,#topbar svg {width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; flex:none}
+  #app .icon,#topbar .icon {padding:8px}
+  #topbar {display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:0 22px; border-bottom:1px solid var(--line); background:light-dark(#f3f6f6,#141f21)}
+  #views,.globalTools {display:flex; align-items:center}
+  #views {padding:4px; border-radius:13px; background:light-dark(#e6ecec,#0c1416); gap:3px}
+  #views button {padding:6px 21px; border-radius:9px; color:light-dark(#466363,#a2b5b3)}
+  #views [aria-pressed=true] {background:light-dark(#ffffff,#23443d); color:var(--mint); border-color:light-dark(#bdd6d1,#396257); font-weight:600}
+  .globalTools {justify-self:end; gap:14px}
+  #listenView {overflow:auto; display:grid; justify-items:center; align-items:safe center; background:radial-gradient(ellipse at 50% 35%,light-dark(#e1f2ed,#16282a),transparent 70%)}
+  #listenView main {width:min(100vw - 40px,460px)}
+  #listenView header {display:none}
+  #locked {align-self:center; padding:20px; text-align:center}
+  #locked p {margin-top:10px}
+  #app strong {font-weight:600}
+  #side {display:flex; flex-direction:column; background:light-dark(#f3f6f6,#141f21); border-right:1px solid light-dark(#dce6e5,#273537); padding:0 14px 12px; min-height:0}
+  .brand,.bar,.line,.agent,.composeLine {display:flex; align-items:center; gap:10px}
+  .brand {font-size:20px; font-weight:600; letter-spacing:-.5px}
+  #topbar .brand svg,.logo {color:var(--mint); width:26px; height:26px}
+  #app .sub {color:light-dark(#546b70,#9bb0ae); font-size:13px}
+  .line {margin:16px 6px 8px 10px}
+  #count {margin-right:auto}
+  #sessions {flex:1; overflow:auto}
+  #app .session {display:block; text-align:left; width:100%; padding:11px 13px; margin-bottom:3px; color:light-dark(#243c3c,#e5eeed)}
+  #app .session[aria-current=true] {background:light-dark(#def2eb,#203a36); color:var(--mint); border-color:light-dark(#b6dfd2,#315049)}
+  #app .session span,.ellipsis {display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  #app .session .sub {margin-top:4px; font-size:12px}
+  .playerMini {border-top:1px solid var(--line); padding-top:14px}
+  #app #master {background:light-dark(#daeee7,#233b36); color:var(--mint); flex:1}
+  #app #skipMini {border-color:var(--line)}
+  #playing {margin:9px 0 0; text-align:center; overflow-wrap:anywhere}
+  #pane {min-width:0; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto}
+  .bar {border-bottom:1px solid light-dark(#e3eae9,#253234); padding:16px 24px; min-height:78px}
+  #titleBox {min-width:0; flex:1}
+  #topic {font-size:16px}
+  #app #speaker {border-color:var(--line); flex:none}
+  #app #speaker[aria-pressed=true] {color:var(--mint)}
+  #app #menu,#app #closeSide,#shade {display:none}
+  #feed {overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:light-dark(#becfcd,#374847) transparent}
+  .column {width:min(100% - 48px,810px); margin:auto}
+  #messages {padding:18px 0 12px}
+  #welcome:not([hidden]) {height:100%; display:grid; place-content:center; text-align:center; gap:10px; padding:28px}
+  #welcome strong {font-size:24px}
+  #welcome .logo {margin:0 auto 8px; padding:14px; width:66px; height:66px; background:light-dark(#e1f3ed,#1c302d); border-radius:21px; display:grid; place-items:center}
+  #welcome .logo svg {width:32px; height:32px}
+  #welcome p {text-wrap:balance}
+  #app #older {margin:12px auto 0; color:var(--mint)}
+  .turn {margin-bottom:28px; overflow-wrap:anywhere}
+  .question {margin:0 0 23px auto; padding:12px 17px; width:fit-content; max-width:88%; white-space:pre-wrap; background:light-dark(#e3f2ee,#223633); border-radius:18px 18px 5px 18px; line-height:1.75}
+  .agent {font-weight:600; font-size:14px; margin-bottom:10px; color:var(--mint)}
+  .agent small {color:var(--dim); font-size:12px; font-weight:400}
+  .answer {line-height:1.8; font-size:16px; color:light-dark(#203337,#e1ebe9)}
+  .answer p {color:inherit; font:inherit; margin:0 0 10px}
+  .answer :is(h1,h2,h3,h4,h5,h6) {display:block; margin:20px 0 7px; padding:0; font-size:17px; line-height:1.5}
+  .answer h1 {font-size:22px}
+  .answer h2 {font-size:19px}
+  .answer > :first-child {margin-top:0}
+  .answer :is(ul,ol) {padding-left:1.6em; margin:6px 0 12px}
+  .answer li {margin:3px 0}
+  .answer blockquote {margin:12px 0; border-left:3px solid var(--mint); padding-left:14px; color:var(--dim)}
+  .answer hr {border:0; border-top:1px solid var(--line); margin:20px 0}
+  .answer a {display:inline; color:var(--mint); font:inherit; padding:0; text-underline-offset:3px}
+  .answer .table {overflow:auto; margin:12px 0; border:1px solid var(--line); border-radius:10px}
+  .answer table {width:100%; border-collapse:collapse; text-align:left; font-size:15px}
+  .answer :is(th,td) {padding:8px 12px; min-width:6em; vertical-align:top}
+  .answer td {border-top:1px solid var(--line)}
+  .answer th {background:light-dark(#eff5f4,#223134); font-weight:600}
+  .answer pre {overflow:auto; background:light-dark(#f4f7f7,#0a1012); border:1px solid light-dark(#dbe4e3,#263438); padding:14px; border-radius:12px; font-size:14px; line-height:1.6}
+  .answer code {font:14px/1.7 Consolas,monospace; white-space:pre-wrap; background:light-dark(#eaf0ef,#223134); border-radius:4px; padding:2px 4px}
+  .answer pre code {white-space:pre; color:inherit; background:none; padding:0}
+  .streaming::after {content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--mint); margin-left:6px}
+  @media(prefers-reduced-motion:no-preference) {
+    .streaming::after {animation:pulse .8s ease-in-out infinite alternate}
+    @keyframes pulse {to {opacity:.25}}
+  }
+  .actions {display:flex; gap:4px; margin-top:8px}
+  #app .actions button {color:var(--dim); padding:5px 8px; font-size:13px}
+  .composer {margin-bottom:18px; padding-top:6px}
+  #box {border:1px solid light-dark(#c2d2d1,#3b5052); background:light-dark(#ffffff,#1a2629); padding:13px 12px 10px; border-radius:18px; box-shadow:0 6px 24px light-dark(#1637310c,#0002)}
+  #box:focus-within {border-color:light-dark(#478a7a,#739e92)}
+  #prompt {display:block; resize:none; color:inherit; background:none; border:none; outline:0; font-family:inherit; font-size:16px; line-height:1.55; padding:3px 5px; width:100%; min-height:62px; max-height:24vh}
+  #prompt::placeholder {color:light-dark(#647a7d,#90a5a4)}
+  .composeLine {gap:8px; padding-top:10px; justify-content:space-between}
+  #turnMode {width:auto; border:1px solid var(--line); font-size:14px; padding:7px 9px; border-radius:9px}
+  #app #send {background:var(--mint); color:light-dark(#ffffff,#102b23); font-weight:600; padding:8px 16px}
+  #app #send:enabled:hover {background:light-dark(#095746,#a4f2da)}
+  #app #warning {margin:0 0 9px; color:light-dark(#995516,#f9c589); font-size:14px}
+  #help {text-align:center; margin:10px 0 0}
+  @media(max-width:780px) {
+    body {--top:58px}
+    #topbar {padding:0 10px}
+    #topbar .brand {font-size:0; gap:0}
+    #views button {padding:5px 12px}
+    .globalTools {gap:3px}
+    #topbar .icon {padding:6px}
+    #topbar #state {font-size:0; gap:0}
+    #app {grid-template-columns:minmax(0,1fr)}
+    #side {position:fixed; width:min(90vw,310px); inset:var(--top) auto 0 0; z-index:4; display:none}
+    #app.showSide #side {display:flex}
+    #app.showSide #shade {display:block; position:fixed; inset:var(--top) 0 0; background:#020707b8; z-index:3}
+    #app #menu,#app #closeSide {display:flex}
+    .bar {padding:10px; gap:6px; min-height:65px}
+    #app #speaker {padding:8px}
+    .column {width:calc(100% - 26px)}
+    .composer {margin-bottom:10px}
+    #prompt {min-height:48px}
+    #help {font-size:12px}
+  }
+</style>
+<div id="topbar">
+  <div class="brand"><span data-i="wave"></span>Codex</div>
+  <nav id="views" aria-label="切换视图">
+    <button id="chatViewButton" aria-controls="app"><span data-i="bubble"></span>对话</button>
+    <button id="listenViewButton" aria-controls="listenView"><span data-i="headphones"></span>收听</button>
+  </nav>
+  <div class="globalTools">
+    <button id="theme" class="icon"></button>
+    <button id="soundSettings" class="icon" data-i="settings" aria-label="播放设置" title="播放设置"></button>
+  </div>
+</div>
+<div id="listenView" hidden></div>
+<div id="locked" hidden>
+  <h2>请使用对话书签</h2>
+  <p>旧播放链接已停用。打开原来的 /chat 对话书签，即可使用对话和收听。</p>
+</div>
+<div id="app">
+  <div id="shade"></div>
+  <aside id="side">
+    <div class="line"><span class="sub" id="count">已加载会话</span><button class="icon" data-i="refresh" id="reload" aria-label="刷新会话"></button><button id="closeSide" class="icon" aria-label="关闭侧栏" data-i="close"></button></div>
+    <nav id="sessions" aria-label="会话列表"></nav>
+    <div class="playerMini">
+      <div class="composeLine">
+        <button id="master" disabled>开始收听</button>
+        <button id="skipMini" hidden>跳过</button>
+      </div>
+      <p class="sub" id="playing"></p>
+    </div>
+  </aside>
+  <div id="pane">
+    <div class="bar">
+      <button id="menu" data-i="menu" class="icon" aria-label="选择会话"></button>
+      <div id="titleBox"><strong class="ellipsis" id="topic">选择会话</strong><span id="connection" class="ellipsis sub" role="status">正在连接</span></div>
+      <button id="speaker" disabled title="切换本会话的自动朗读"></button>
+    </div>
+    <div id="feed">
+      <div id="welcome"><div class="logo" data-i="wave"></div><strong>接着聊</strong><p>选择一个已打开的 Codex 会话，继续在这里提问。</p></div>
+      <div class="column">
+        <button id="older" hidden>加载更早的对话</button>
+        <div id="messages"></div>
+      </div>
+    </div>
+    <div class="composer column">
+      <p id="warning" role="alert"></p>
+      <div id="box">
+        <textarea id="prompt" rows="2" placeholder="选择会话后输入消息" aria-label="发送给 Codex 的消息" disabled></textarea>
+        <div class="composeLine">
+          <select id="turnMode" aria-label="本次回答的朗读方式" disabled>
+            <option value="auto">跟随会话</option>
+            <option value="once">这次朗读</option>
+            <option value="skip">这次不读</option>
+          </select>
+          <button id="send" disabled>发送<span data-i="send"></span></button>
+        </div>
+      </div>
+      <p class="sub" id="help">Enter 发送 · Shift + Enter 换行 · 审批和工具确认请回到 CLI</p>
+    </div>
+  </div>
+</div>
+<script src="/markdown-it.min.js"></script>
+<script type="module">
+  if(location.pathname==='/chat') history.replaceState(null,'','/'+location.hash);
+  window.addEventListener('hashchange',()=>location.reload());
+  const icons = {
+    sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5',
+    moon:'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z',
+    bubble:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2zM8 9h8M8 13h5',
+    headphones:'M3 15v-3a9 9 0 0 1 18 0v3M3 13h5v8H5a2 2 0 0 1-2-2zM21 13h-5v8h3a2 2 0 0 0 2-2z',
+    wave:'M3 10v4m4-9v14m5-17v20m5-16v12m4-8v4',
+    menu:'M3 6h18M3 12h18M3 18h18', close:'M6 6l12 12M6 18L18 6',
+    refresh:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
+    settings:'M3 6h6m5 0h7M3 18h11m5 0h2M9 3v6h5V3zM14 15v6h5v-6z',
+    read:'M11 4L6 9H3v6h3l5 5zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14',
+    quiet:'M11 4L6 9H3v6h3l5 5zM16 10l5 5m0-5l-5 5',
+    send:'M12 20V4m-7 7l7-7 7 7', stop:'M5 5h14v14H5z',
+    copy:'M9 9h11v12H9zM5 15H3V3h12v2'
+  };
+  function icon(name) {
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',icons[name]);
+    svg.append(path);
+    return svg;
+  }
+  document.querySelectorAll('[data-i]').forEach(el=>el.replaceChildren(icon(el.dataset.i)));
+  function showTheme() {
+    const light=document.documentElement.dataset.theme==='light';
+    $('theme').replaceChildren(icon(light?'moon':'sun'));
+    $('theme').title=light?'切换到深色':'切换到亮色';
+    $('theme').setAttribute('aria-label',$('theme').title);
+  }
+  $('theme').onclick=()=>{
+    const root=document.documentElement;
+    root.dataset.theme=root.dataset.theme==='light'?'dark':'light';
+    localStorage.setItem('codex-listen.theme',root.dataset.theme);
+    showTheme();
+  };
+  showTheme();
+  const app=$('app'), feed=$('feed'), box=$('prompt'), mode=$('turnMode'), panel=$('listenView');
+  const viewKey='codex-listen.view';
+  let followBottom=true;
+  panel.append(document.querySelector('main'));
+  document.querySelector('.globalTools').prepend($('state'));
+  function showView(view) {
+    const chat=view==='chat';
+    if (!app.hidden && !chat) followBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<100;
+    app.hidden=!chat;
+    panel.hidden=chat;
+    $('chatViewButton').setAttribute('aria-pressed',String(chat));
+    $('listenViewButton').setAttribute('aria-pressed',String(!chat));
+    document.title=chat?'Codex · 对话':'Codex · 收听';
+    localStorage.setItem(viewKey,view);
+    if (chat) {
+      app.classList.toggle('showSide',!id && matchMedia('(max-width:780px)').matches);
+      resize();
+      if (followBottom) feed.scrollTop=feed.scrollHeight;
+    }
+  }
+  $('chatViewButton').onclick=()=>{if(app.hidden) showView('chat');};
+  $('listenViewButton').onclick=()=>showView('listen');
+  $('soundSettings').onclick=()=>{
+    showView('listen');
+    const settings=panel.querySelector('details');
+    settings.open=true;
+    settings.scrollIntoView({block:'nearest'});
+  };
+  $('menu').onclick=()=>app.classList.add('showSide');
+  $('shade').onclick=$('closeSide').onclick=()=>app.classList.remove('showSide');
+  $('reload').onclick=()=>refresh.click();
+  $('master').onclick=()=>auto.click();
+  $('skipMini').onclick=()=>$('stop').click();
+  const drafts=upgrade?.drafts ?? new Map();
+  const sendUnknown='连接中断，发送结果未知。请检查最新记录，避免重复发送。';
+  let id='', channel, ready=false, busy=false, pending=false, head=null, enabled=null;
+  let label='', turns=[], reconnect;
+  document.addEventListener('beforeupgrade',event=>{
+    if (id) drafts.set(id,[box.value,mode.value]);
+    Object.assign(event.detail,{
+      id, label, drafts, view:app.hidden?'listen':'chat',
+      warning:pending?sendUnknown:$('warning').textContent
+    });
+  });
+  function node(tag,cls,text) {
+    const el=document.createElement(tag);
+    el.className=cls;
+    if (text!=null) el.textContent=text;
+    return el;
+  }
+  function sync() {
+    if(auto.hidden) {
+      app.hidden=panel.hidden=true;
+      $('locked').hidden=false;
+      for (const button of document.querySelectorAll('#topbar button')) button.disabled=true;
+      return;
+    }
+    const included=all() || thread.value===id;
+    const reads=enabled ?? !voiceOnly();
+    const audible=listening && online && included && (mode.value==='once' || (mode.value==='auto' && reads));
+    $('master').textContent=$('action').textContent;
+    $('master').disabled=auto.disabled;
+    $('skipMini').hidden=$('stop').hidden;
+    $('playing').textContent=$('notice').textContent || (active ? '正在朗读 · '+$('queue').textContent : $('preset').textContent);
+    $('speaker').replaceChildren(icon(reads?'read':'quiet'),reads?'会话朗读开':'会话静音');
+    $('speaker').setAttribute('aria-pressed',String(reads));
+    $('speaker').disabled=!ready || pending;
+    $('send').disabled=!ready || busy || pending || !box.value.trim();
+    mode.disabled=box.disabled=!ready || pending;
+    if (ready) {
+      box.placeholder=busy?'正在执行，可以先写下一条消息…':'给当前会话发消息…';
+      const sound= !listening ? (mode.value==='once'?'请先开启收听':'收听已关闭') : !included ? '不在收听范围' : audible ? '本次将朗读' : '本次静音';
+      $('connection').textContent=(busy?'正在执行':pending?'发送中':'已连接')+' · '+sound;
+    } else if (!id) {
+      $('connection').textContent=online?'已连接 · 请选择会话':$('state').textContent;
+      if(!online) {
+        $('welcome').querySelector('strong').textContent='正在连接';
+        $('welcome').querySelector('p').textContent='请确认 SSH 隧道正常。';
+      } else {
+        $('welcome').querySelector('strong').textContent='接着聊';
+        $('welcome').querySelector('p').textContent='选择一个已打开的 Codex 会话，继续在这里提问。';
+      }
+    }
+    for (const b of document.querySelectorAll('[data-play]')) {
+      const on=active?.id===b.dataset.play;
+      b.replaceChildren(icon(on?'stop':'read'),on?'停止':'朗读');
+      b.disabled=!online;
+    }
+  }
+  document.addEventListener('playerstate',sync);
+  new MutationObserver(sync).observe($('notice'),{childList:true});
+  new MutationObserver(sync).observe($('state'),{childList:true});
+  mode.onchange=sync;
+  function options() {
+    const list=Array.from(thread.options).filter(o=>o.value && !['selected','all'].includes(o.value));
+    if (!id && upgrade?.id && list.some(o=>o.value===upgrade.id)) {
+      pick(upgrade.id,upgrade.label);
+      $('warning').textContent=upgrade.warning;
+      return;
+    }
+    $('count').textContent='主会话 · '+list.length;
+    $('sessions').replaceChildren(...list.map(o=>{
+      const b=node('button','session');
+      const [project,...parts]=o.text.split(' · ');
+      const name=parts.join(' · ').replace(/\s*\[[^\]]{6}\]$/,'') || project;
+      b.append(node('span','',name),node('span','sub',project+' · '+o.value.slice(-6)));
+      b.title=o.text;
+      b.setAttribute('aria-current',String(o.value===id));
+      b.onclick=()=>pick(o.value,name);
+      return b;
+    }));
+    if (!list.length) $('sessions').append(node('p','sub',online?'请先在 CLI 打开一个会话。':'等待连接…'));
+    if (id && online && !list.some(o=>o.value===id)) {
+      ready=false;
+      $('connection').textContent='会话已关闭，请重新选择';
+    }
+    sync();
+  }
+  new MutationObserver(options).observe(thread,{childList:true});
+  function resize() {
+    box.style.height='auto';
+    box.style.height=box.scrollHeight+'px';
+    $('send').disabled=!ready || busy || pending || !box.value.trim();
+  }
+  box.oninput=resize;
+  box.onkeydown=e=>{
+    if (e.key==='Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      $('send').click();
+    }
+  };
+  // 只让本地 Markdown 渲染器生成标签。图片显示替代文本，不自动请求外部资源。
+  const md=window.markdownit({html:false});
+  md.renderer.rules.image=(tokens,i)=>md.utils.escapeHtml(tokens[i].content || '图片');
+  md.renderer.rules.link_open=(tokens,i,options,env,self)=>{
+    const href=tokens[i].attrGet('href');
+    // Codex 常用本机路径引用文件，保留标签与路径，不让浏览器跳到播放器的同名路由。
+    if (!/^https?:\/\//i.test(href)) return '<a title="'+md.utils.escapeHtml(href)+'">';
+    tokens[i].attrSet('target','_blank');
+    tokens[i].attrSet('rel','noopener noreferrer');
+    return self.renderToken(tokens,i,options);
+  };
+  md.renderer.rules.table_open=()=>'<div class="table"><table>';
+  md.renderer.rules.table_close=()=>'</table></div>';
+  function body(text) {
+    const result=node('div','answer');
+    result.innerHTML=md.render(text);
+    return result;
+  }
+  function preview(turn) {
+    const el=node('div','preview');
+    if (turn.liveText) el.append(body(turn.liveText.split('<oai-mem-citation>')[0]));
+    el.append(node('small','streaming sub',turn.phase==='final_answer'?'正在回答':'正在处理'));
+    return el;
+  }
+  // 每帧只更新当前回答，翻看历史时保留阅读位置。
+  let frame;
+  function receiveLive(data) {
+    const turn=turns[0];
+    if (!busy || turn?.id!==data.live) return;
+    if ('text' in data) {
+      turn.liveText=data.text;
+      turn.phase=data.phase;
+    } else turn.liveText+=data.delta;
+    if (frame) return;
+    frame=requestAnimationFrame(()=>{
+      frame=null;
+      const current=turns[0];
+      if (!busy || current?.status!=='inProgress') return;
+      const bottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<100;
+      $('messages').querySelector('.turn:last-child .preview').replaceWith(preview(current));
+      if (bottom) feed.scrollTop=feed.scrollHeight;
+    });
+  }
+  function render(t) {
+    const el=node('div','turn');
+    if(t.user) el.append(node('div','question',t.user));
+    const who=node('div','agent');
+    who.append(icon('wave'),'Codex');
+    if(t.read!=null) who.append(node('small','',t.read?'单次朗读':'单次静音'));
+    el.append(who);
+    if(t.status==='inProgress') {
+      el.append(preview(t));
+      return el;
+    }
+    if(!t.answer) {
+      el.append(node('p','sub',({failed:'执行失败，请查看 CLI',interrupted:'已中断'})[t.status]||'本轮没有文字回答'));
+      return el;
+    }
+    const actions=node('div','actions'),play=node('button',''),copy=node('button','');
+    play.dataset.play=t.speech;
+    play.onclick=()=>{
+      if (active?.id===t.speech) $('stop').click();
+      else speak({id:t.speech,text:t.plain,source:id,label,manual:true});
+    };
+    copy.append(icon('copy'),'复制');
+    copy.onclick=async()=>{
+      try {await navigator.clipboard.writeText(t.answer); copy.textContent='已复制';}
+      catch {copy.textContent='复制失败';}
+      setTimeout(()=>copy.replaceChildren(icon('copy'),'复制'),1600);
+    };
+    actions.append(play,copy);
+    el.append(body(t.answer),actions);
+    return el;
+  }
+  function update(data) {
+    const older=Boolean(data.history);
+    const rows=data.history||data.turns;
+    if (!older && rows[0]?.status==='inProgress' && rows[0].id===head) {
+      rows[0].liveText=turns[0].liveText;
+      rows[0].phase=turns[0].phase;
+    }
+    const seen=new Set(rows.map(t=>t.id));
+    const keep=turns.filter(t=>!seen.has(t.id));
+    const distance=feed.scrollHeight-feed.scrollTop;
+    const bottom=!turns.length || distance-feed.clientHeight<100;
+    turns=older?[...keep,...rows]:[...rows,...keep];
+    if(!older) {
+      ready=true;enabled=data.enabled;
+      head=turns[0]?.id??null;
+      busy=turns[0]?.status==='inProgress';
+    }
+    $('older').hidden=!data.older;
+    $('older').disabled=false;
+    $('messages').replaceChildren(...turns.slice().reverse().map(render));
+    if(!turns.length) $('messages').append(node('p','sub','这个会话还没有消息。'));
+    sync();
+    if(older) feed.scrollTop=feed.scrollHeight-distance;
+    else if(bottom) feed.scrollTop=feed.scrollHeight;
+  }
+  function pick(target,name) {
+    app.classList.remove('showSide');
+    if (pending || (target===id && ready)) return;
+    clearTimeout(reconnect);
+    if(id) drafts.set(id,[box.value,mode.value]);
+    if(target!==id) $('warning').textContent='';
+    if(active?.manual) $('stop').click();
+    channel?.close();
+    id=target;label=name;turns=[];ready=false;head=null;busy=false;enabled=null;
+    [box.value,mode.value]=drafts.get(id)||['','auto'];
+    resize();
+    $('messages').replaceChildren();
+    $('welcome').hidden=$('older').hidden=true;
+    $('topic').textContent=name;
+    $('connection').textContent='正在读取对话…';
+    options();
+    const ws=channel=new WebSocket('ws://'+location.host+'/chat/ws');
+    ws.onopen=()=>{
+      if(channel!==ws) return;
+      ws.send(location.hash.slice(1));ws.send(id);
+    };
+    ws.onmessage=e=>{
+      if(channel!==ws) return;
+      const data=JSON.parse(e.data);
+      if ('live' in data) return receiveLive(data);
+      if ('sent' in data) {
+        pending=false;
+        $('warning').textContent=data.error;
+        if(data.sent) {
+          box.value='';mode.value='auto';busy=true;resize();feed.scrollTop=feed.scrollHeight;
+        }
+        sync();box.focus();
+      } else update(data);
+    };
+    ws.onclose=e=>{
+      if(channel!==ws) return;
+      ready=false;
+      if(pending) $('warning').textContent=sendUnknown;
+      pending=false;
+      const invalid=e.code===1008;
+      $('connection').textContent=invalid?(e.reason==='Invalid link'?'链接已失效，请用对话书签重新打开':'会话不可用，请刷新会话列表'):'连接中断，正在重连…';
+      sync();
+      if(!invalid) reconnect=setTimeout(()=>pick(id,label),3000);
+    };
+  }
+  function post(action,extra={}) {
+    if(ready && channel.readyState===WebSocket.OPEN) channel.send(JSON.stringify({action,...extra}));
+  }
+  $('older').onclick=()=>{$('older').disabled=true;post('more');};
+  $('speaker').onclick=()=>post((enabled??!voiceOnly())?'off':'on');
+  $('send').onclick=()=>{
+    if($('send').disabled) return;
+    const request={action:'send',text:box.value,after:head,read:mode.value};
+    if(new TextEncoder().encode(JSON.stringify(request)).length>65536) {
+      $('warning').textContent='消息过长，请拆分后发送。';return;
+    }
+    $('warning').textContent='';
+    pending=true;
+    post('send',request);
+    sync();
+  };
+  window.addEventListener('pagehide',()=>{clearTimeout(reconnect);channel?.close();channel=null;});
+  showView(upgrade?.view ?? (localStorage.getItem(viewKey)==='listen'?'listen':'chat'));
+  options();
+</script>
