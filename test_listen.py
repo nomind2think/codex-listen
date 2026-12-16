@@ -58,14 +58,14 @@ class PlayerOriginTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((home / ".codex/codex-listen-8766.sock").exists())
 
 
-class VoiceTest(unittest.IsolatedAsyncioTestCase):
-    async def test_restart_keeps_thread_switches_only(self):
+class VoiceTest(unittest.TestCase):
+    def test_restart_keeps_thread_switches_only(self):
         """重启恢复各会话的长期选择，不保留单轮例外、标题或朗读内容。"""
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "voice.json"
         voice = listen._Voice(path)
-        await voice.command("a", "on")
+        voice.set_enabled("a", True)
         voice.turns["a"] = {"now": False}
-        await voice.command("b", "off")
+        voice.set_enabled("b", False)
         self.assertEqual(json.loads(path.read_text()), {"a": True, "b": False})
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         restarted = listen._Voice(path)
@@ -73,19 +73,12 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(restarted.policy("b", "next"))
         self.assertIsNone(restarted.policy("new", "first"))
 
-    async def test_turn_overrides_only_its_thread_and_turn(self):
+    def test_turn_overrides_only_its_thread_and_turn(self):
         """单轮例外不能被首个页面消耗，也不能跨轮或跨会话生效。"""
         voice = listen._Voice()
-        self.assertIn("未连接", await voice.command("a", "on"))
-        await voice.command("b", "off")
-        result = {"data": [{"id": "now", "status": "inProgress"}]}
-        with (
-            patch.object(listen, "_codex"),
-            patch.object(listen, "_read", return_value=result) as read,
-        ):
-            await voice.command("a", "skip")
-            await voice.command("b", "once")
-            self.assertEqual(read.call_args.kwargs, {"threadId": "b", "limit": 1})
+        voice.set_enabled("a", True)
+        voice.set_enabled("b", False)
+        voice.turns = {"a": {"now": False}, "b": {"now": True}}
         for _ in range(2):
             self.assertFalse(voice.policy("a", "now"))
             self.assertTrue(voice.policy("b", "now"))
@@ -93,44 +86,15 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(voice.policy("b", "later"))
         self.assertIsNone(voice.policy("c", "now"))
 
-    async def test_no_current_turn_does_not_change_future_answers(self):
+    def test_mute_stops_playback_and_cancels_pending_once(self):
+        """网页静音时停止该会话的播放，其他会话的单次朗读不受影响。"""
         voice = listen._Voice()
-        with (
-            patch.object(listen, "_codex"),
-            patch.object(listen, "_read", return_value={"data": [_turn("old", 1)]}),
-        ):
-            self.assertIn("失败", await voice.command("a", "once"))
-        self.assertIsNone(voice.policy("a", "old"))
-        self.assertIsNone(voice.policy("a", "next"))
-
-    async def test_off_cancels_once_before_the_answer_arrives(self):
-        """同一轮追加停止指令时，尚未送到网页的单次朗读也应撤销。"""
-        voice = listen._Voice()
-        with (
-            patch.object(listen, "_codex"),
-            patch.object(
-                listen,
-                "_read",
-                return_value={"data": [{"id": "now", "status": "inProgress"}]},
-            ),
-        ):
-            await voice.command("a", "once")
-            await voice.command("b", "once")
-        await voice.command("a", "off")
+        voice.turns = {"a": {"now": True}, "b": {"now": True}}
+        with patch.object(listen, "broadcast") as notify:
+            voice.set_enabled("a", False)
+            notify.assert_called_once_with(voice.pages, json.dumps({"stopThread": "a"}))
         self.assertFalse(voice.policy("a", "now"))
         self.assertTrue(voice.policy("b", "now"))
-
-    async def test_status_reflects_web_page_selection_and_mute(self):
-        voice = listen._Voice()
-        page = AsyncMock()
-        voice.pages[page] = ("b", "auto")
-        self.assertIn("未选中", await voice.command("a", "status"))
-        voice.pages[page] = ("all", "selected")
-        self.assertIn("不会自动朗读", await voice.command("a", "status"))
-        self.assertIn("已允许", await voice.command("a", "on"))
-        voice.pages[page] = ("all", "muted")
-        self.assertIn("已静音", await voice.command("a", "on"))
-        self.assertEqual(voice.pages[page], ("all", "muted"))
 
 
 class SessionTest(unittest.IsolatedAsyncioTestCase):

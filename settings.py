@@ -54,11 +54,11 @@ def load(port: int | None = None) -> dict:
     if not 1 <= result["server"]["port"] <= 65535:
         raise ValueError("server.port 必须在 1 到 65535 之间")
     scope = result["voice"]["scope"]
-    if scope not in ("all", "selected"):
+    if scope != "all":
         try:
             UUID(scope)
         except ValueError:
-            raise ValueError("voice.scope 应为 all、selected 或完整会话 ID") from None
+            raise ValueError("voice.scope 应为 all 或完整主会话 ID") from None
     return result
 
 
@@ -84,8 +84,7 @@ def for_browser(config: dict) -> str:
     """仅嵌入界面需要的选项。代理、凭据、会话标识和模型设置不进入公开页面。"""
     server = config["server"]
     voice = config["voice"].copy()
-    if voice["scope"] not in ("all", "selected"):
-        voice["scope"] = ""
+    del voice["scope"]
     public = {
         "voice": voice,
         "ui": config["ui"],

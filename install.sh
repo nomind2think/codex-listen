@@ -28,7 +28,7 @@ fi
 
 # 先准备脚本声明的 Python 和依赖，后台启动时只用本机缓存。
 port=$(uv run --script listen.py --check-config "$@")
-mkdir -p "$config" "$HOME/.codex/skills"
+mkdir -p "$config" "$HOME/.codex"
 key="$HOME/.codex/codex-listen-$port.chat.key"
 # 旧版服务直接在启动参数中指定端口，迁移时仍可能占用自己的端口。
 if [[ -z "$previous" && -f "$unit" && -f "$key" ]]; then previous=$port; fi
@@ -64,10 +64,9 @@ if [[ -n "$previous" && "$previous" != "$port" ]]; then
     ./stop.sh
 fi
 printf '%s\n' "$port" > "$config/port"
-if [[ ! -e "$skill" && ! -L "$skill" ]]; then
-    ln -s "$root/skills/voice" "$skill"
-elif [[ ! "$skill" -ef "$root/skills/voice" ]]; then
-    echo '保留了已有的 $voice，请确认其使用相同端口。' >&2
+# 升级时只清理本仓库旧安装脚本创建的链接，保留其他同名目录或链接。
+if [[ -L "$skill" && $(readlink "$skill") == "$root/skills/voice" ]]; then
+    unlink "$skill"
 fi
 
 if systemctl --user show-environment >/dev/null 2>&1; then

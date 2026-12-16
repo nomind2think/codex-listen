@@ -22,7 +22,7 @@ LOG = HOME / "codex-listen.log"
 
 
 def _player_pid(port: int) -> int | None:
-    """由控制套接字识别实际播放器，兼容手动 nohup 启动且没有 PID 文件的实例。"""
+    """由本地套接字识别实际播放器，兼容手动 nohup 启动且没有 PID 文件的实例。"""
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(2)
         try:
@@ -38,10 +38,7 @@ def _player_pid(port: int) -> int | None:
             or len(args) < 2
             or (proc / "cwd" / os.fsdecode(args[1])).resolve() != ROOT / "listen.py"
         ):
-            raise SystemExit("控制套接字属于其他程序或其他安装目录，已取消操作。")
-        # 沿用只读的状态查询，让旧版播放器也能正常结束这次连接。
-        client.sendall(b"- status\n")
-        client.recv(1024)
+            raise SystemExit("本地套接字属于其他程序或其他安装目录，已取消操作。")
         return pid
 
 
@@ -123,7 +120,7 @@ def main() -> None:
         if check.returncode:
             raise SystemExit(check.returncode)
         if PORT_FILE.exists() and check.stdout.strip() != PORT_FILE.read_text().strip():
-            raise SystemExit("端口已变更，请执行 ./update.sh 同步密钥与 $voice 端口。")
+            raise SystemExit("端口已变更，请执行 ./update.sh 应用新端口和对应密钥。")
     if (
         (HOME / ".config/systemd/user" / UNIT).is_file()
         and shutil.which("systemctl")

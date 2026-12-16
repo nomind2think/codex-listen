@@ -48,6 +48,7 @@ class SettingsTest(unittest.TestCase):
             ("server", "host", '"0.0.0.0"'),
             ("server", "port", "65536"),
             ("ui", "history_size", "0"),
+            ("voice", "scope", '"selected"'),
             ("voice", "smart", '"false"'),
             ("voice", "speed", "3"),
             ("smart", "unknown", "1"),

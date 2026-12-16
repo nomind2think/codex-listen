@@ -43,9 +43,8 @@ cd codex-listen
 
 两台机器运行同一份代码。并行使用时给 SSH 转发和 WSL 本地服务分配不同端口。离开办公室后，本机服务不依赖 dev。项目、历史会话、运行中的任务和认证信息各自在本机维护。
 
-- 每个用户安装一个服务。端口依次取自显式传入的 `--port`、本机配置的 `server.port`、旧版安装记录和内置默认值 `8767`。安装脚本把生效端口写入 `~/.config/codex-listen/port`，供管理脚本和 `$voice` 共用。
+- 每个用户安装一个服务。端口依次取自显式传入的 `--port`、本机配置的 `server.port`、旧版安装记录和内置默认值 `8767`。安装脚本把生效端口写入 `~/.config/codex-listen/port`，供管理脚本使用。
 - 固定密钥按端口存入 `~/.codex/codex-listen-端口号.chat.key`，权限为 `600`。换端口会保留原文件，换回原端口时可继续使用原书签。
-- 安装时会把 `~/.codex/skills/voice` 链接到仓库中的 Skill，已有同名 Skill 会保留。旧版 Skill 若写死端口，请保持对应端口一致。
 - Edge 语音优先使用 `server.proxy`，留空时读取 `HTTPS_PROXY` 或 `https_proxy`。systemd 服务可读取 `~/.config/codex-listen/environment`，nohup 进程继承当前终端的环境变量。
 - 迁移已有的旧版服务时，先确认原端口和密钥文件，再在目标仓库执行 `./install.sh --port 8766`（以原端口为准）。此操作会改写用户服务的启动路径并重启播放器。
 
@@ -76,7 +75,7 @@ theme = "light"
 default_view = "chat"
 ```
 
-首次打开时点击「开始收听」，之后同一浏览器会记住收听开关，直到主动停止。浏览器限制自动播放时需要再点一次。将 `scope` 设为 `"selected"` 可以只听用 `$voice` 开启的会话，也可以填一个完整的主会话 ID。
+首次打开时点击「开始收听」，之后同一浏览器会记住收听开关，直到主动停止。浏览器限制自动播放时需要再点一次。`scope = "all"` 收听当前和新开的主会话。只想听一个会话时，可以在网页选择，也可以将 `scope` 设为完整的主会话 ID。
 
 浏览器记住的偏好优先于配置文件。打开「播放设置」可以查看哪些选项由浏览器记住，点「恢复默认并刷新」会清除当前站点保存的偏好和收听开关，保留当前会话和草稿。要始终使用配置文件的默认值，可将 `ui.remember_preferences` 和 `voice.remember_state` 都设为 `false`。
 
@@ -90,7 +89,7 @@ uv run --offline --script listen.py --check-config
 
 1. 在本机打开一个 Codex 主会话。页面会连接 `~/.codex/app-server-control/app-server-control.sock`。若未连接，检查 `codex app-server daemon version`。守护进程未运行时，可执行 `codex app-server daemon start`，再用 `codex --remote unix://` 打开连接同一服务的 CLI。
 2. 选择会话后可以继续提问。工具审批留在 CLI。回答生成时网页显示公开进度，完成后才可朗读。
-3. 点击「开始收听」。可以听全部主会话，也可以选「仅 $voice 开启的会话」，在 CLI 中用 `$voice` 或 `$voice 停止` 控制单个会话。网页可为一条消息选择「这次朗读」或「这次不读」。Esc 停止收听。
+3. 点击「开始收听」。在对话页可以单独静音或恢复当前会话。发送消息时可选「这次朗读」或「这次不读」，下一轮恢复会话设置。Esc 停止收听。
 4. 智能朗读读取本机 `~/.codex/config.toml` 的 `model`、`model_provider`、对应提供方的 `base_url` 和 `~/.codex/auth.json` 的 `OPENAI_API_KEY`。它将待朗读正文发到配置的 Responses 接口，会消耗模型额度。`smart.model` 可单独指定改写模型，`smart.fallback = false` 可在改写失败时跳过该条。选「直接朗读原文」可跳过改写。
 5. 选 Edge 音色时，朗读文本发给微软合成。项目名和会话名默认不读，启用 `voice.announce_project` 或 `voice.announce_session` 后，对应名称会在改写完成后加入朗读文本。只用本机中文语音和直接朗读可以避免这两项外发。与公网 CPA 对话仍需联网。
 
@@ -103,5 +102,7 @@ git pull --ff-only
 ./update.sh
 ./status.sh
 ```
+
+旧版的 `scope = "selected"` 已移除。如果你在本机配置中手动写过这个值，请先改为 `"all"` 或一个完整的主会话 ID。浏览器曾记住该范围时，在「播放设置」里重新选择收听范围即可。
 
 未改端口时更新沿用原密钥。前端或网页默认值变化时，已打开的网页会自动刷新。同版重连不会刷新。关闭 `server.auto_refresh` 后，后续更新需要手动刷新页面。

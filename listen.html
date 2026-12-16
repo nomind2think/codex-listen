@@ -148,8 +148,7 @@
   const auto = $('auto'), select = $('voice'), message = $('message');
   const thread = $('thread'), refresh = $('refresh');
   const smart = $('smart'), speed = $('speed');
-  const voiceOnly = () => thread.value === 'selected';
-  const all = () => voiceOnly() || thread.value === 'all';
+  const all = () => thread.value === 'all';
   const rewriteEnabled = () => smart.value === 'smart';
   const storageKey = 'codex-listen.preferences';
   const pageVersion = '{{page_version}}';
@@ -160,7 +159,7 @@
   const saved = ui.remember_preferences ? stored : {};
   const rememberListening = audioDefaults.remember_state;
   let listening = upgrade?.listening ?? (rememberListening ? stored.listening : null) ?? audioDefaults.auto_listen, disconnected = false, reconnectTimer;
-  let scope = saved.scope || (audioDefaults.scope === 'selected' ? 'selected' : '');
+  let scope = saved.scope || '';
   let voice = saved.voice || (audioDefaults.engine === 'local' ? '' : audioDefaults.speaker);
   speed.value = saved.speed || String(audioDefaults.speed);
   smart.value = saved.smart || (audioDefaults.smart ? 'smart' : 'plain');
@@ -195,7 +194,6 @@
   // 重复运行 listen 会新开标签页。验证链接后再接管播放，避免两页重复合成。
   function takeOver() {
     tabs.postMessage('mute');
-    reportMode();
   }
   tabs.onmessage = () => mute();
 
@@ -214,7 +212,6 @@
     document.body.classList.toggle('playing', playing);
     $('test').disabled = !available || playing;
     $('again').disabled = !available || !latest?.text || playing;
-    $('again').textContent = voiceOnly() ? '重播全局最新回答' : '重播最近回答';
     $('stop').hidden = !playing || !listening;
     $('queue').textContent = active?.source
       ? active.label + (waiting.length ? ' · 另有 ' + waiting.length + ' 条排队' : '')
@@ -240,11 +237,6 @@
       $('hint').textContent = '如果音色不可用，请在播放设置中重新选择。';
     } else if (playing) {
       $('hint').textContent = active ? (listening ? '跳过这条后，继续收听新回答。' : '正在重播最近回答') : '耳机试音';
-    } else if (voiceOnly()) {
-      message.textContent = listening ? '等待新回答' : '只听指定会话';
-      $('hint').innerHTML = listening
-        ? '在 Codex 输入 <code>$voice</code> 开启，输入 <code>$voice 停止</code> 关闭。'
-        : '开始后，在想听的 Codex 会话中输入 <code>$voice</code>';
     } else {
       message.textContent = listening ? '等待新回答' : all() ? '收听全部会话' : '收听单个会话';
       $('hint').textContent = all() ? '自动朗读当前和新开的主会话，直到你停止收听。'
@@ -285,12 +277,7 @@
     if (listening && select.value && waiting.length && $('stop').disabled) speak(waiting.shift());
   }
   function canRead(answer) {
-    return listening && (answer.autoRead ?? !voiceOnly());
-  }
-  function reportMode() {
-    if (online && socket.readyState === WebSocket.OPEN) {
-      socket.send(listening ? (voiceOnly() ? 'selected' : 'auto') : 'muted');
-    }
+    return listening && answer.autoRead !== false;
   }
   function stopThread(id) {
     // 只丢弃该会话的排队内容，手动重播仍可使用最近回答。
@@ -310,7 +297,6 @@
   }
   function mute() {
     listening = false;
-    reportMode();
     clearPlayback();
     if (disconnected) $('hint').textContent = '已停止收听，正在恢复连接。';
   }
@@ -413,7 +399,6 @@
       if (error?.name === 'NotAllowedError' || error?.error === 'not-allowed') {
         if (listening && active?.source) waiting.unshift(active);
         listening = false;
-        reportMode();
         stop();
         $('notice').textContent = '浏览器限制自动播放，请点击「开始收听」恢复。';
         return;
@@ -501,7 +486,7 @@
     ws.onopen = () => {
       if (socket !== ws) return;
       ws.send(location.hash.slice(1));
-      ws.send(id === 'selected' ? 'all' : id);
+      ws.send(id);
     };
     ws.onmessage = event => {
       if (socket !== ws) return;
@@ -520,7 +505,7 @@
         }
         const options = Object.entries(data.choices).map(([key, label]) => new Option(label, key));
         const count = options.length;
-        options.unshift(new Option('仅 $voice 开启的会话', 'selected'), new Option('全部主会话（' + count + '）', 'all'));
+        options.unshift(new Option('全部主会话（' + count + '）', 'all'));
         thread.disabled = false;
         refresh.disabled = false;
         if (data.thread === 'all') {
@@ -543,7 +528,7 @@
           options.unshift(hint);
         }
         thread.replaceChildren(...options);
-        thread.value = data.thread === 'all' && id === 'selected' ? 'selected' : data.thread || '';
+        thread.value = data.thread || '';
         thread.title = thread.selectedOptions[0].text;
         controls();
         return;

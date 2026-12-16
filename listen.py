@@ -85,85 +85,26 @@ class _Voice:
         if path and path.exists():
             self.threads = json.loads(path.read_text(encoding="utf-8"))
         self.turns: dict[str, dict[str, bool]] = {}
-        self.pages: dict[ServerConnection, tuple[str | None, str]] = {}
+        self.pages: set[ServerConnection] = set()
         self.sending = asyncio.Lock()
 
     def policy(self, thread: str, turn: str) -> bool | None:
         """单轮策略优先，未设置时交给网页决定。多标签页读取同一轮时结果一致。"""
         return self.turns.get(thread, {}).get(turn, self.threads.get(thread))
 
-    async def command(self, thread: str, action: str) -> str:
-        """关闭会话时立即通知各页面停播。单轮指令只绑定正在执行的回答。"""
-        if action in ("once", "skip"):
-            async with _codex() as client:
-                result = await _read(
-                    client, "thread/turns/list", threadId=thread, limit=1
-                )
-            rows = result["data"]
-            if not rows or rows[0]["status"] != "inProgress":
-                return "失败，未找到正在执行的轮次，不会影响下一条回答。"
-            enabled = action == "once"
-            self.turns.setdefault(thread, {})[rows[0]["id"]] = enabled
-            message = "本轮开启朗读。" if enabled else "本轮跳过朗读。"
-        elif action in ("on", "off", "status"):
-            if action != "status":
-                settings = {**self.threads, thread: action == "on"}
-                if self.path:
-                    # 先完整写入再替换，避免中断后丢失用户主动关闭的会话。
-                    pending = self.path.with_suffix(".tmp")
-                    pending.write_text(json.dumps(settings), encoding="utf-8")
-                    pending.chmod(0o600)
-                    pending.replace(self.path)
-                self.threads = settings
-            if action == "off":
-                # 先撤销尚未送达网页的单次请求，再清理各页面已经收到的队列。
-                self.turns.pop(thread, None)
-                broadcast(self.pages, json.dumps({"stopThread": thread}))
-            enabled = self.threads.get(thread)
-            message = {
-                True: "本会话已开启朗读。",
-                False: "本会话已关闭朗读。",
-                None: "本会话跟随网页设置。",
-            }[enabled]
-        else:
-            return "失败，未知朗读动作。"
-
-        if enabled is False:
-            return message
-        modes = {
-            mode for target, mode in self.pages.values() if target in (ALL, thread)
-        }
-        if not self.pages:
-            return message + "网页未连接，请打开播放器书签并点击「开始收听」。"
-        if not modes:
-            return (
-                message
-                + "网页未选中本会话，请在播放设置中选择本会话，再点击「开始收听」。"
-            )
-        if modes == {"muted"}:
-            return message + "网页已静音，请点击「开始收听」。"
-        if enabled is None and "auto" not in modes:
-            return (
-                message + "网页只听指定会话，当前不会自动朗读。输入 $voice 即可开启。"
-            )
-        return message + "网页已允许自动朗读。"
-
-    async def control(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        """每条本地连接只接受一行会话标识和动作，不返回会话正文或播放凭据。"""
-        try:
-            try:
-                line = await asyncio.wait_for(reader.readline(), timeout=5)
-                thread, action = line.decode().split()
-                result = await self.command(thread, action)
-            except (RuntimeError, ValueError, OSError, ConnectionClosed) as exc:
-                result = f"失败，无法处理朗读指令（{type(exc).__name__}）。"
-            writer.write((result + "\n").encode())
-            await writer.drain()
-        finally:
-            writer.close()
-            await writer.wait_closed()
+    def set_enabled(self, thread: str, enabled: bool) -> None:
+        """保存网页的会话开关。静音时撤销单轮朗读，并通知各页面清空该会话的队列。"""
+        settings = {**self.threads, thread: enabled}
+        if self.path:
+            # 先完整写入再替换，避免中断后丢失用户主动关闭的会话。
+            pending = self.path.with_suffix(".tmp")
+            pending.write_text(json.dumps(settings), encoding="utf-8")
+            pending.chmod(0o600)
+            pending.replace(self.path)
+        self.threads = settings
+        if not enabled:
+            self.turns.pop(thread, None)
+            broadcast(self.pages, json.dumps({"stopThread": thread}))
 
 
 async def _loaded_ids(client: ClientConnection) -> set[str]:
@@ -302,7 +243,7 @@ async def _stream(
     issued = set()
     previous = (None, None)
     key = None
-    mode = "muted"
+    voice.pages.add(browser)
     try:
         async with _codex() as client:
             while browser.close_code is None:
@@ -313,7 +254,6 @@ async def _stream(
                     known_ids = ids
                     if thread_id != ALL and thread_id not in choices:
                         thread_id = None
-                    voice.pages[browser] = (thread_id, mode)
                     for source in seen.keys() - choices.keys():
                         seen.pop(source)
                     for token in issued.copy():
@@ -391,16 +331,13 @@ async def _stream(
                     command = await asyncio.wait_for(browser.recv(), timeout=2)
                     if command == "refresh":
                         known_ids = None
-                    elif command in ("muted", "auto", "selected"):
-                        mode = command
-                        voice.pages[browser] = (thread_id, mode)
                     elif command in issued:
                         issued.remove(command)
                         playable.pop(command)
                 except TimeoutError:
                     continue
     finally:
-        voice.pages.pop(browser, None)
+        voice.pages.discard(browser)
         if key:
             playable.pop(key)
         for token in issued:
@@ -618,7 +555,7 @@ async def _chat(browser: ServerConnection, playable: Playable, voice: _Voice) ->
                         )
                     )
                 elif action in ("on", "off"):
-                    await voice.command(thread, action)
+                    voice.set_enabled(thread, action == "on")
                 elif action == "send":
                     error = await _send_chat(client, thread, request, voice)
                     await browser.send(json.dumps({"sent": not error, "error": error}))
@@ -834,17 +771,14 @@ async def main() -> None:
         print(args.port)
         return
     host = CONFIG["server"]["host"]
-    if args.thread:
-        CONFIG["voice"]["scope"] = args.thread
-    scope = CONFIG["voice"]["scope"]
-    default_thread = ALL if scope == "selected" else scope
+    default_thread = args.thread or CONFIG["voice"]["scope"]
     playable: Playable = {}
-    control_path = Path.home() / ".codex" / f"codex-listen-{args.port}.sock"
-    voice = _Voice(control_path.with_suffix(".json"))
+    probe_path = Path.home() / ".codex" / f"codex-listen-{args.port}.sock"
+    voice = _Voice(probe_path.with_suffix(".json"))
     # Windows 经 WSL 访问同一条 SSH 转发时，浏览器可能使用这两种本机地址。
     origin = f"http://{host}:{args.port}"
     origins = [origin, f"http://localhost:{args.port}"]
-    key_path = control_path.with_suffix(".chat.key")
+    key_path = probe_path.with_suffix(".chat.key")
     chat_enabled = key_path.is_file()
     # 没有配置对话密钥的端口只提供临时收听链接。
     token = _link_token(key_path) if chat_enabled else secrets.token_urlsafe(24)
@@ -918,7 +852,7 @@ async def main() -> None:
             print(f"{browser.request.path} 请求失败，{type(exc).__name__}", flush=True)
             await browser.close(1011, "Request failed")
 
-    # 先绑定网页端口，避免重复启动时替换正在使用的控制套接字。
+    # 先绑定网页端口，避免重复启动时替换运行中实例的套接字。
     async with (
         serve(
             listen,
@@ -928,9 +862,12 @@ async def main() -> None:
             process_request=route,
             max_size=64 * 1024,
         ) as server,
-        await asyncio.start_unix_server(voice.control, path=control_path, limit=128),
+        # 管理脚本只读取内核提供的进程身份，无须收发任何指令。
+        await asyncio.start_unix_server(
+            lambda _, writer: writer.close(), path=probe_path
+        ),
     ):
-        control_path.chmod(0o600)
+        probe_path.chmod(0o600)
         if chat_enabled:
             print(f"Codex 网页已启动，请使用现有对话书签打开 {origin}/", flush=True)
         else:

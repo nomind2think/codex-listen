@@ -272,7 +272,7 @@
       return;
     }
     const included=all() || thread.value===id;
-    const reads=enabled ?? !voiceOnly();
+    const reads=enabled !== false;
     const audible=listening && online && included && (mode.value==='once' || (mode.value==='auto' && reads));
     $('master').textContent=$('action').textContent;
     $('master').disabled=auto.disabled;
@@ -308,7 +308,7 @@
   new MutationObserver(sync).observe($('state'),{childList:true});
   mode.onchange=sync;
   function options() {
-    const list=Array.from(thread.options).filter(o=>o.value && !['selected','all'].includes(o.value));
+    const list=Array.from(thread.options).filter(o=>o.value && o.value!=='all');
     if (!id && upgrade?.id && list.some(o=>o.value===upgrade.id)) {
       pick(upgrade.id,upgrade.label);
       $('warning').textContent=upgrade.warning;
@@ -498,7 +498,7 @@
     if(ready && channel.readyState===WebSocket.OPEN) channel.send(JSON.stringify({action,...extra}));
   }
   $('older').onclick=()=>{$('older').disabled=true;post('more');};
-  $('speaker').onclick=()=>post((enabled??!voiceOnly())?'off':'on');
+  $('speaker').onclick=()=>post(enabled===false?'on':'off');
   $('send').onclick=()=>{
     if($('send').disabled) return;
     const request={action:'send',text:box.value,after:head,read:mode.value};
