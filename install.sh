@@ -63,6 +63,10 @@ else:
         output.write(secrets.token_urlsafe(24) + "\n")
 path.chmod(0o600)
 PY
+# 更换端口前仍需按旧端口定位后台进程。
+if [[ -n "$previous" && "$previous" != "$port" ]]; then
+    ./stop.sh
+fi
 printf '%s\n' "$port" > "$config/port"
 if [[ ! -e "$skill" && ! -L "$skill" ]]; then
     ln -s "$root/skills/voice" "$skill"
@@ -93,33 +97,8 @@ WantedBy=default.target
 UNIT
     systemctl --user daemon-reload
     systemctl --user enable codex-listen.service
-    systemctl --user restart codex-listen.service
-    # 重启后旧套接字文件可能还在，实际读取页面确认对话功能已就绪。
-    python3 - "$port" <<'PY'
-import http.client
-import sys
-import time
-
-for _ in range(50):
-    conn = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=1)
-    try:
-        conn.request("GET", "/")
-        if b'id="views"' in conn.getresponse().read():
-            break
-    except (OSError, http.client.HTTPException):
-        pass
-    finally:
-        conn.close()
-    time.sleep(0.2)
-else:
-    sys.exit("启动失败，请查看 journalctl --user -u codex-listen.service -n 30。")
-PY
-    systemctl --user is-active --quiet codex-listen.service
-    echo "codex-listen 已启动，端口 $port。"
-else
-    echo '未检测到 systemd 用户服务。请在仓库目录执行以下命令并保持终端开启。'
-    echo 'uv run --offline --script listen.py all'
 fi
+./restart.sh
 if [[ ! -S "$HOME/.codex/app-server-control/app-server-control.sock" ]]; then
     echo '尚未发现本机 Codex 控制套接字。请启动 codex app-server daemon start 并打开 Codex 会话。'
 fi

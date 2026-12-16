@@ -4,27 +4,35 @@
 
 ## 在 WSL 安装
 
-在能连接 dev 时，把代码克隆到 WSL 的 Linux 文件系统。以下命令假设 SSH 别名为 `dev`，仓库在远端用户的 `~/projects/some/codex-listen`。
+在 WSL 的 Linux 文件系统中克隆项目。首次安装默认使用 8767，已有安装可以直接按下方「更新」操作。
 
 ```bash
 mkdir -p ~/projects/some
 cd ~/projects/some
-git clone dev:projects/some/codex-listen
+git clone https://github.com/nomind2think/codex-listen.git
 cd codex-listen
 ./install.sh --port 8767
 ```
 
-如果已从旧地址克隆，在已有的 WSL 仓库里执行 `git remote set-url origin dev:projects/some/codex-listen` 即可继续拉取更新。
-
 在 WSL 内需要有 Git、Python 3、[uv](https://docs.astral.sh/uv/getting-started/installation/) 和支持本机 app-server 的 Codex CLI。先确认 WSL 中能用 `codex` 正常对话。安装脚本会让 uv 准备 Python 3.13 或更高版本及脚本声明的依赖，首次运行通常需要联网。
 
-在 Windows 浏览器中打开安装命令打印的完整地址并收藏。链接带有能发起 Codex 任务的密钥，请勿分享。没有 systemd 用户服务时，另开一个 WSL 终端，在仓库目录运行以下命令并保持终端开启。
+在 Windows 浏览器中打开安装命令打印的完整地址并收藏。链接带有能发起 Codex 任务的密钥，请勿分享。安装成功后播放器已在后台运行。
 
-```bash
-uv run --offline --script listen.py all
-```
+## 启动、停止和状态
 
-支持 systemd 时，脚本会注册并启用 `codex-listen.service` 用户服务。WSL 发行版需要保持运行。安装不会修改 Codex 登录信息、启动 SSH 隧道或更改系统的 linger 设置。
+在仓库目录执行以下命令，脚本自动选择可用的 systemd 用户服务或 nohup 后台进程。
+
+| 命令 | 作用 |
+| --- | --- |
+| `./start.sh` | 启动播放器。已经运行时不会再启动一份 |
+| `./status.sh` | 查看运行状态。未运行时退出码为 3 |
+| `./stop.sh` | 停止播放器，保留 Codex 会话、固定 Key 和收听设置 |
+| `./restart.sh` | 重启播放器。已打开的网页会自动重连 |
+| `./update.sh` | 应用已拉取的代码，准备依赖并重启播放器 |
+
+没有 systemd 的 WSL 可以关掉启动命令所在的终端。WSL 发行版仍需保持运行，完全退出后下次进入 WSL 请执行 `./start.sh`。如果之前在同一仓库用 `nohup uv run --offline --script listen.py all` 手动启动过，脚本可以直接识别这个进程。查看后台日志用 `tail -n 30 ~/codex-listen.log`。
+
+支持 systemd 时，安装脚本会注册并启用 `codex-listen.service` 用户服务，查看日志用 `journalctl --user -u codex-listen.service -n 30`。两种方式都不会修改 Codex 登录信息、启动 SSH 隧道或更改系统的 linger 设置。
 
 ## 端口和本机配置
 
@@ -38,7 +46,7 @@ uv run --offline --script listen.py all
 - 直接运行 `./install.sh` 时，首次默认用 `8767`，之后读取 `~/.config/codex-listen/port`。要更换端口，重新执行 `./install.sh --port 其他端口号`。每个用户安装一个服务。
 - 固定密钥按端口存入 `~/.codex/codex-listen-端口号.chat.key`，权限为 `600`。换端口会保留原文件，换回原端口时可继续使用原书签。
 - 安装时会把 `~/.codex/skills/voice` 链接到仓库中的 Skill，已有同名 Skill 会保留。旧版 Skill 若写死端口，请保持对应端口一致。
-- 服务可选读取 `~/.config/codex-listen/environment` 中的代理配置。安装脚本不会从 dev 复制该文件。
+- systemd 服务可选读取 `~/.config/codex-listen/environment` 中的代理配置，nohup 进程继承当前终端的环境变量。
 - 迁移已有的旧版服务时，先确认原端口和密钥文件，再在目标仓库执行 `./install.sh --port 8766`（以原端口为准）。此操作会改写用户服务的启动路径并重启播放器。
 
 需要找回书签时，在对应机器的私有终端执行以下命令。
@@ -59,16 +67,12 @@ echo
 
 ## 更新
 
-在能连接 Git 源仓库时，在安装目录执行以下命令。
+在安装目录执行以下命令。首次从旧版升级也用这组命令。
 
 ```bash
 git pull --ff-only
 ./update.sh
+./status.sh
 ```
 
-脚本沿用本机端口和密钥，准备依赖并重启用户服务。前台运行时先停止原进程，再按提示启动。前端版本变化时，已打开的网页会自动刷新。同版重连不会刷新。
-
-```bash
-systemctl --user status codex-listen.service
-journalctl --user -u codex-listen.service -n 30
-```
+更新沿用本机端口和密钥。前端版本变化时，已打开的网页会自动刷新。同版重连不会刷新。
