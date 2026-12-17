@@ -580,6 +580,16 @@ PROMPT = (
 )
 
 
+def _speech_proxy() -> str | None:
+    """CPA 改写和 Edge 合成共用本机代理。未配置时直连。"""
+    return (
+        CONFIG["server"]["proxy"]
+        or os.getenv("HTTPS_PROXY")
+        or os.getenv("https_proxy")
+        or None
+    )
+
+
 async def _rewrite(text: str) -> tuple[str, str]:
     """返回口语稿和可公开的失败原因。只取 CPA 状态码，不转发上游的错误正文。"""
     home = Path.home() / ".codex"
@@ -595,7 +605,7 @@ async def _rewrite(text: str) -> tuple[str, str]:
         "store": False,
         "stream": False,
     }
-    # 凭据和回答只发往配置的端点，取消播放时一并关闭本次请求。
+    # 显式使用播放器的代理，保持禁止重定向，避免将认证头转发到其他端点。
     async with (
         ClientSession(
             timeout=ClientTimeout(total=CONFIG["smart"]["timeout"])
@@ -604,6 +614,7 @@ async def _rewrite(text: str) -> tuple[str, str]:
             url,
             headers={"Authorization": f"Bearer {key}"},
             json=payload,
+            proxy=_speech_proxy(),
             allow_redirects=False,
         ) as response,
     ):
@@ -773,9 +784,7 @@ async def _edge_audio(browser: ServerConnection, voice: str, text: str) -> None:
     tts = edge_tts.Communicate(
         text,
         voice=f"zh-CN-{voice}Neural",
-        proxy=CONFIG["server"]["proxy"]
-        or os.getenv("HTTPS_PROXY")
-        or os.getenv("https_proxy"),
+        proxy=_speech_proxy(),
     )
     async with aclosing(tts.stream()) as audio:
         async for part in audio:
@@ -928,6 +937,13 @@ async def main() -> None:
         ),
     ):
         probe_path.chmod(0o600)
+        # 只记录选用的网络路径，代理地址可能含有凭据。
+        route_name = "代理" if _speech_proxy() else "直连"
+        print(
+            f"CPA 改写与 Edge 合成使用{route_name}，port={args.port}",
+            file=sys.stderr,
+            flush=True,
+        )
         if chat_enabled:
             print(f"Codex 网页已启动，请使用现有对话书签打开 {origin}/", flush=True)
         else:

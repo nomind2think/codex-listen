@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -304,6 +305,9 @@ class ResponsesTest(unittest.IsolatedAsyncioTestCase):
     """用回环 HTTP 服务验证 CPA 请求，不读取开发机的实际凭据。"""
 
     async def asyncSetUp(self):
+        # 回环测试不能继承开发机的代理，否则模拟凭据和文案会离开本机。
+        self.enterContext(patch.dict(os.environ, HTTPS_PROXY="", https_proxy=""))
+
         async def respond(request):
             self.authorization = request.headers.get("Authorization")
             self.payload = await request.json()
@@ -356,6 +360,27 @@ class ResponsesTest(unittest.IsolatedAsyncioTestCase):
                 "stream": False,
             },
         )
+
+    async def test_http_rewrite_uses_edge_proxy(self):
+        """即使 CPA 是 HTTP 地址，也应通过播放器指定的代理提交改写。"""
+        received = []
+
+        async def proxy(request):
+            received.append((request.raw_path, (await request.json())["input"]))
+            return web.json_response({"status": "completed", "output": []})
+
+        app = web.Application()
+        app.router.add_post("/v1/responses", proxy)
+        self.result = {"status": "completed", "output": []}
+        async with TestServer(app) as server:
+            url = str(server.make_url("/"))
+            with patch.dict(os.environ, HTTPS_PROXY=url):
+                await listen._rewrite("环境变量")
+            with patch.dict(listen.CONFIG["server"], proxy=url):
+                await listen._rewrite("本机配置")
+        self.assertEqual([text for _, text in received], ["环境变量", "本机配置"])
+        for path, _ in received:
+            self.assertRegex(path, r"^http://127[.]0[.]0[.]1:\d+/v1/responses$")
 
     async def test_configured_model_and_reasoning(self):
         self.result = {"status": "completed", "output": []}

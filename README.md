@@ -45,7 +45,8 @@ cd codex-listen
 
 - 每个用户安装一个服务。端口依次取自显式传入的 `--port`、本机配置的 `server.port`、旧版安装记录和内置默认值 `8767`。安装脚本把生效端口写入 `~/.config/codex-listen/port`，供管理脚本使用。
 - 固定密钥按端口存入 `~/.codex/codex-listen-端口号.chat.key`，权限为 `600`。换端口会保留原文件，换回原端口时可继续使用原书签。
-- Edge 语音优先使用 `server.proxy`，留空时读取 `HTTPS_PROXY` 或 `https_proxy`。systemd 服务可读取 `~/.config/codex-listen/environment`，nohup 进程继承当前终端的环境变量。
+- CPA 智能改写和 Edge 语音共用本机代理，优先使用 `server.proxy`，留空时依次读取 `HTTPS_PROXY` 和 `https_proxy`。都未配置时直连。该设置也适用于 HTTP 的 CPA 地址，此时代理能看到认证头和正文，请仅使用可信代理。代理连接失败时不会自动切换到直连。
+- systemd 服务可读取 `~/.config/codex-listen/environment`，无 systemd 的 WSL 后台进程继承启动终端中已导出的变量。修改代理后运行 `./restart.sh`，可用 `grep 'CPA 改写与 Edge 合成' ~/codex-listen.log | tail -1` 检查 WSL 后台进程选用的是代理还是直连。
 - 迁移已有的旧版服务时，先确认原端口和密钥文件，再在目标仓库执行 `./install.sh --port 8766`（以原端口为准）。此操作会改写用户服务的启动路径并重启播放器。
 
 需要找回书签时，在对应机器的私有终端执行以下命令。

@@ -2,7 +2,7 @@
 [server]
 host = "127.0.0.1" # 仅允许回环地址
 port = 8767
-proxy = "" # Edge TTS 代理，留空时读取 HTTPS_PROXY 或 https_proxy
+proxy = "" # CPA 改写与 Edge TTS 共用代理，留空时读取 HTTPS_PROXY 或 https_proxy
 reconnect_interval = 3 # 秒
 auto_refresh = true
 
