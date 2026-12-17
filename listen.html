@@ -53,6 +53,9 @@
   #upNext:empty {display:none}
   #upNext li {padding:5px 0; overflow-wrap:anywhere}
   #notice {color:light-dark(#965213,#ffd497)}
+  .transcript {margin-top:12px; padding:12px 16px; border-radius:12px; background:light-dark(#edf6f3,#1e3331); text-align:left; font-size:var(--message-size); line-height:1.8; white-space:pre-wrap; overflow-wrap:anywhere}
+  #currentScript strong {display:block; margin-bottom:4px; font-size:13px; color:var(--mint)}
+  #scriptText {max-height:32dvh; overflow:auto; scrollbar-width:thin}
   #stop {margin:12px auto 0; padding:7px 14px; font-size:14px}
   details {border-top:1px solid var(--line); padding:0 28px}
   summary {cursor:pointer; list-style:none; padding:18px 0; font-size:15px}
@@ -91,6 +94,7 @@
       </button>
       <button id="stop" disabled hidden>跳过这条</button>
       <p id="queue" role="status"></p>
+      <div id="currentScript" class="transcript" hidden><strong id="scriptLabel"></strong><div id="scriptText"></div></div>
       <ol id="upNext" aria-label="接下来播放"></ol>
       <p id="notice" role="status"></p>
       <p id="privacy"></p>
@@ -267,6 +271,8 @@
     closeAudio?.();
     closeAudio = null;
     edgePlayer = null;
+    $('currentScript').hidden = true;
+    $('scriptText').textContent = '';
     $('stop').disabled = true;
     const previous = active;
     active = null;
@@ -337,6 +343,13 @@
       if (typeof event.data !== 'string') return receive(event.data);
       const data = JSON.parse(event.data);
       if (data.fallback) $('notice').textContent = (data.reason || '口语化失败') + '，本次改读原文。';
+      if (rewrite) {
+        $('scriptLabel').textContent = data.fallback ? '原文朗读' : '智能朗读稿';
+        $('scriptText').textContent = data.text;
+        $('currentScript').hidden = false;
+        $('scriptText').scrollTop = 0;
+        document.dispatchEvent(new CustomEvent('transcript', {detail:data}));
+      }
       if (voice === 'local') receive(data.text);
       else message.textContent = '正在合成 Edge 语音…';
     };

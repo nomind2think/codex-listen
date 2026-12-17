@@ -94,6 +94,8 @@ uv run --offline --script listen.py --check-config
 4. 智能朗读读取本机 `~/.codex/config.toml` 的 `model`、`model_provider`、对应提供方的 `base_url` 和 `~/.codex/auth.json` 的 `OPENAI_API_KEY`。它将待朗读正文发到配置的 Responses 接口，会消耗模型额度。`smart.model` 可单独指定改写模型，`smart.fallback = false` 可在改写失败时跳过该条。选「直接朗读原文」可跳过改写。
 5. 选 Edge 音色时，朗读文本发给微软合成。项目名和会话名默认不读，启用 `voice.announce_project` 或 `voice.announce_session` 后，对应名称会在改写完成后加入朗读文本。只用本机中文语音和直接朗读可以避免这两项外发。与公网 CPA 对话仍需联网。
 
+智能朗读时，「收听」页自动显示当前朗读稿。在「对话」页点击回答下方的「朗读稿」可展开或收起，改写失败并回退时标为「原文朗读」。查看稿件不会播放语音或额外调用模型。当前标签页在内存中保留最近 100 条，刷新或关闭页面后清空。
+
 ### 排查智能朗读回退
 
 在运行播放器的机器上查看最近 20 条改写失败记录。通过 SSH 隧道听 dev 时查 dev，本机 WSL 独立播放时查 WSL。两台机器的日志各自保存。

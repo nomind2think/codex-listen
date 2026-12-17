@@ -78,8 +78,11 @@
     .streaming::after {animation:pulse .8s ease-in-out infinite alternate}
     @keyframes pulse {to {opacity:.25}}
   }
-  .actions {display:flex; gap:4px; margin-top:8px}
+  .actions {display:flex; flex-wrap:wrap; gap:4px; margin-top:8px}
   #app .actions button {color:var(--dim); padding:5px 8px; font-size:13px}
+  #app .actions [aria-expanded=true] {color:var(--mint); background:light-dark(#edf6f3,#1e3331)}
+  .actions [aria-expanded]::after {content:""; width:5px; height:5px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg) translateY(-2px)}
+  .actions [aria-expanded=true]::after {transform:rotate(225deg)}
   .composer {margin-bottom:18px; padding-top:6px}
   #box {border:1px solid light-dark(#c2d2d1,#3b5052); background:light-dark(#ffffff,#1a2629); padding:13px 12px 10px; border-radius:18px; box-shadow:0 6px 24px light-dark(#1637310c,#0002)}
   #box:focus-within {border-color:light-dark(#478a7a,#739e92)}
@@ -403,6 +406,49 @@
       if (ui.auto_scroll && bottom) feed.scrollTop=feed.scrollHeight;
     });
   }
+  // 两条连接的到达顺序不固定，切换会话后也能查看本页最近收到的稿件。
+  const transcripts=new Map();
+  function showTranscript(row,script) {
+    const actions=row.querySelector('.actions');
+    let toggle=actions.querySelector('[aria-expanded]'), text=row.querySelector('.transcript');
+    if (!toggle) {
+      toggle=node('button','');
+      text=node('div','transcript');
+      text.id=row.id+'-script';
+      toggle.setAttribute('aria-controls',text.id);
+      actions.lastChild.before(toggle);
+      row.append(text);
+    }
+    toggle.replaceChildren(icon('headphones'),script.fallback?'原文朗读':'朗读稿');
+    text.textContent=script.text;
+    function expand(open) {
+      script.open=open;
+      toggle.setAttribute('aria-expanded',String(open));
+      text.hidden=!open;
+    }
+    expand(script.open);
+    toggle.onclick=()=>{
+      expand(!script.open);
+      if (script.open) text.scrollIntoView({block:'nearest'});
+    };
+  }
+  document.addEventListener('transcript',({detail:script})=>{
+    const key=script.threadId+'/'+script.turnId;
+    script.open=transcripts.get(key)?.open ?? false;
+    transcripts.delete(key);
+    transcripts.set(key,script);
+    if (transcripts.size>100) {
+      const [oldKey,old]=transcripts.entries().next().value;
+      transcripts.delete(oldKey);
+      if (old.threadId===id) {
+        const row=$('turn-'+old.turnId);
+        row?.querySelector('.actions [aria-expanded]').remove();
+        row?.querySelector('.transcript').remove();
+      }
+    }
+    const row=$('turn-'+script.turnId);
+    if (script.threadId===id && row) showTranscript(row,script);
+  });
   function render(t) {
     const el=node('div','turn');
     if(t.user) el.append(node('div','question',t.user));
@@ -431,7 +477,10 @@
       setTimeout(()=>copy.replaceChildren(icon('copy'),'复制'),1600);
     };
     actions.append(play,copy);
+    el.id='turn-'+t.id;
     el.append(body(t.answer),actions);
+    const script=transcripts.get(id+'/'+t.id);
+    if (script) showTranscript(el,script);
     return el;
   }
   function update(data) {

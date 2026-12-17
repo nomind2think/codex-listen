@@ -748,13 +748,16 @@ async def _speak(browser: ServerConnection, playable: Playable) -> None:
         if names:
             text = "，".join(names) + "。" + text
         if smart or voice == "local":
-            # 本机语音只取文案。Edge 在同一连接的状态帧后继续传输音频。
+            # 自动收听和对话重播的凭据不同，按会话和轮次关联实际合成的文案。
+            # 本机语音只取文案，Edge 在同一连接上继续传输音频。
             await browser.send(
                 json.dumps(
                     {
+                        "threadId": answer.thread_id,
+                        "turnId": answer.turn_id,
                         "fallback": smart and not answer.script,
                         **({"reason": reason} if reason else {}),
-                        "text": text if voice == "local" else "",
+                        "text": text,
                     },
                     ensure_ascii=False,
                 )

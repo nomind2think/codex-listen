@@ -457,14 +457,21 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
             rewrite.assert_not_awaited()
             browser.recv.return_value = "local key smart"
             await listen._speak(browser, playable)
-            self.assertEqual(
-                json.loads(browser.send.await_args.args[0]),
-                {"fallback": False, "text": "口语稿"},
-            )
+            transcript = {
+                "threadId": "thread",
+                "turnId": "a",
+                "fallback": False,
+                "text": "口语稿",
+            }
+            self.assertEqual(json.loads(browser.send.await_args.args[0]), transcript)
             self.assertEqual(tts.call_count, 2)
             browser.recv.return_value = "Xiaoxiao key smart"
+            browser.send.reset_mock()
             await listen._speak(browser, playable)
-            self.assertEqual(tts.call_args.args[0], "口语稿")
+            status, audio_chunk = browser.send.await_args_list
+            self.assertEqual(json.loads(status.args[0]), transcript)
+            self.assertEqual(audio_chunk.args[0], b"mp3")
+            self.assertEqual(tts.call_args.args[0], transcript["text"])
             browser.recv.return_value = "Xiaoxiao key"
             await listen._speak(browser, playable)
             self.assertEqual(tts.call_args.args[0], "原回答")
@@ -486,7 +493,13 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
             await listen._speak(browser, {"key": answer})
         self.assertEqual(
             json.loads(browser.send.await_args.args[0]),
-            {"fallback": True, "text": "原回答", "reason": "CPA 改写超时（120 秒）"},
+            {
+                "threadId": "thread",
+                "turnId": "a",
+                "fallback": True,
+                "text": "原回答",
+                "reason": "CPA 改写超时（120 秒）",
+            },
         )
         self.assertIn("CPA 改写超时（120 秒）", log.getvalue())
         self.assertFalse(answer.script)
