@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -332,55 +332,93 @@ class ResponsesTest(unittest.IsolatedAsyncioTestCase):
         )
         (config / "auth.json").write_text('{"OPENAI_API_KEY":"test-key"}')
 
-    async def test_startup_probes_only_origins_and_hides_credentials(self):
-        """模拟代理接收两次 HEAD。日志仅展示代理地址，不跟随重定向或传递业务凭据。"""
-        received = []
-
-        async def proxy(request):
-            received.append((request.method, request.raw_path, dict(request.headers)))
-            if "edge.invalid" in request.raw_path:
-                return web.Response(status=302, headers={"Location": "/redirect"})
-            return web.Response(status=401)
-
-        app = web.Application()
-        app.router.add_route("*", "/{tail:.*}", proxy)
-        async with TestServer(app) as server:
-            address = f"http://127.0.0.1:{server.port}"
-            url = f"http://proxy-user:secret@127.0.0.1:{server.port}/private?token=1"
-            with (
-                patch.dict(listen.CONFIG["server"], proxy=url),
-                patch.object(listen, "WSS_URL", "ws://edge.invalid/voice?token=2"),
-                patch.object(
-                    listen,
-                    "_rewrite_target",
-                    return_value=(
-                        "spoken",
-                        "http://cpa-user:secret@cpa.invalid/v1?token=3",
-                    ),
-                ),
-                redirect_stderr(io.StringIO()) as log,
-            ):
-                await listen._startup_diagnostics()
-        self.assertCountEqual(
-            [(method, target) for method, target, _ in received],
-            [("HEAD", "http://edge.invalid/"), ("HEAD", "http://cpa.invalid/")],
-        )
-        for _, _, headers in received:
-            self.assertNotIn("Authorization", headers)
-            self.assertIn("Proxy-Authorization", headers)
+    async def test_startup_checks_only_tcp_and_hides_credentials(self):
+        """自动启动不发 HTTP 请求，代理认证信息不进入日志。"""
+        with (
+            patch.dict(
+                listen.CONFIG["server"],
+                proxy="http://user:secret@localhost:7890/private?token=1",
+            ),
+            patch.object(
+                listen.asyncio,
+                "open_connection",
+                return_value=(None, MagicMock(wait_closed=AsyncMock())),
+            ) as connect,
+            patch.object(listen, "ClientSession") as session,
+            redirect_stderr(io.StringIO()) as log,
+        ):
+            await listen._startup_diagnostics()
+        connect.assert_awaited_once_with("localhost", 7890)
+        session.assert_not_called()
         output = log.getvalue()
         for part in (
-            address,
+            "http://localhost:7890",
             "TCP 已连接",
-            "CPA HTTP 401",
-            "Edge HTTP 302",
-            "model=spoken",
+            "model=test-model",
             "effort=low",
             "timeout=120s",
         ):
             self.assertIn(part, output)
-        for part in ("secret", "user", "private", "token=", "test-key", ".invalid"):
+        for part in ("secret", "user", "private", "token="):
             self.assertNotIn(part, output)
+
+    async def test_manual_check_uses_models_and_fixed_edge_audio(self):
+        """只通过代理读取模型列表并合成固定短句，不向生成接口发送内容。"""
+        requests = []
+
+        async def proxy(request):
+            requests.append(
+                (request.method, request.raw_path, request.headers.get("Authorization"))
+            )
+            return web.json_response({"data": [{"id": "test-model"}]})
+
+        async def audio():
+            yield {"type": "audio", "data": b"mp3"}
+            yield {"type": "audio", "data": b"more"}
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", proxy)
+        async with TestServer(app) as server:
+            url = str(server.make_url("/"))
+            with (
+                patch.dict(listen.CONFIG["server"], proxy=url),
+                patch.object(listen.edge_tts, "Communicate") as tts,
+                patch.object(listen, "_rewrite") as rewrite,
+                redirect_stderr(io.StringIO()) as log,
+            ):
+                tts.return_value.stream.side_effect = audio
+                self.assertTrue(await listen._test_speech())
+                rewrite.assert_not_called()
+                tts.assert_called_once()
+                self.assertEqual(tts.call_args.args[0], "语音测试")
+                self.assertEqual(tts.call_args.kwargs["proxy"], url)
+        self.assertEqual(len(requests), 1)
+        method, target, auth = requests[0]
+        self.assertEqual((method, auth), ("GET", "Bearer test-key"))
+        self.assertRegex(target, r"^http://127[.]0[.]0[.]1:\d+/v1/models$")
+        self.assertIn("HTTP 200", log.getvalue())
+        self.assertIn("7 字节", log.getvalue())
+        self.assertNotIn("test-key", log.getvalue())
+
+    async def test_manual_check_rejects_missing_model_and_empty_audio(self):
+        async def models(request):
+            return web.json_response({"data": [{"id": "other-model"}]})
+
+        app = web.Application()
+        app.router.add_get("/v1/models", models)
+        with (
+            patch.object(listen, "_edge_audio", return_value=0),
+            redirect_stderr(io.StringIO()) as log,
+        ):
+            async with TestServer(app) as server:
+                with patch.dict(
+                    listen.CONFIG["server"], proxy=str(server.make_url("/"))
+                ):
+                    self.assertFalse(await listen._test_speech())
+            self.assertFalse(await listen._test_speech())
+        self.assertIn("HTTP 404", log.getvalue())
+        self.assertIn("未列出当前模型", log.getvalue())
+        self.assertIn("未收到音频", log.getvalue())
 
     async def test_direct_startup_does_not_probe(self):
         with (

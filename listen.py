@@ -22,7 +22,6 @@ from pathlib import Path
 
 import edge_tts
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout
-from edge_tts.constants import WSS_URL
 from edge_tts.exceptions import EdgeTTSException
 from websockets.asyncio.client import ClientConnection, unix_connect
 from websockets.asyncio.server import ServerConnection, broadcast, serve
@@ -593,10 +592,14 @@ def _speech_proxy() -> str | None:
 
 
 def _rewrite_target() -> tuple[str, str]:
-    """启动检测与实际改写共用模型和服务地址，只有改写时才读取认证文件。"""
+    """启动时只读取模型和服务地址，手动检测或改写时再读取认证文件。"""
     config = tomllib.loads((Path.home() / ".codex/config.toml").read_text())
     provider = config["model_providers"][config["model_provider"]]
     return CONFIG["smart"]["model"] or config["model"], provider["base_url"]
+
+
+def _cpa_key() -> str:
+    return json.loads((Path.home() / ".codex/auth.json").read_text())["OPENAI_API_KEY"]
 
 
 def _startup_log(message: str) -> None:
@@ -607,35 +610,13 @@ def _startup_log(message: str) -> None:
     )
 
 
-async def _probe_target(name: str, url: str, proxy: str) -> None:
-    """只请求站点根地址，不带业务凭据。收到 HTTP 响应不代表改写或合成成功。"""
-    started = time.monotonic()
-    try:
-        async with (
-            ClientSession(timeout=ClientTimeout(total=4)) as session,
-            session.head(
-                URL(url).origin().with_path("/"), proxy=proxy, allow_redirects=False
-            ) as response,
-        ):
-            result = f"HTTP {response.status}"
-            if response.status == 407:
-                result += " 代理要求认证"
-    except ClientResponseError as exc:
-        result = f"{type(exc).__name__} HTTP {exc.status}"
-    except (ClientError, OSError, ValueError, TypeError) as exc:
-        # 异常正文可能含代理认证信息或服务地址。
-        result = f"失败 {type(exc).__name__}"
-    elapsed = round((time.monotonic() - started) * 1000)
-    _startup_log(f"代理检测 {name} {result} elapsed_ms={elapsed}")
-
-
 async def _startup_diagnostics() -> None:
-    """网页开始服务后检测一次代理。直连时不探测，检测失败不改变播放路径。"""
+    """输出当前改写设置，仅检查代理 TCP 端口，不向上游发请求。"""
     smart = CONFIG["smart"]
     try:
-        model, cpa = _rewrite_target()
+        model, _ = _rewrite_target()
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        model, cpa = smart["model"] or "未知", None
+        model = smart["model"] or "未知"
         _startup_log(f"未读取到 CPA 配置（{type(exc).__name__}）")
     _startup_log(
         f"智能改写 model={model} effort={smart['reasoning_effort']} timeout={smart['timeout']}s"
@@ -659,17 +640,13 @@ async def _startup_diagnostics() -> None:
         _startup_log(f"代理检测 TCP 失败 {type(exc).__name__}")
         return
     _startup_log("代理检测 TCP 已连接")
-    probes = [_probe_target("Edge", WSS_URL.replace("ws", "http", 1), proxy)]
-    if cpa:
-        probes.append(_probe_target("CPA", cpa, proxy))
-    await asyncio.gather(*probes)
 
 
 async def _rewrite(text: str) -> tuple[str, str]:
     """返回口语稿和可公开的失败原因。只取 CPA 状态码，不转发上游的错误正文。"""
     model, base_url = _rewrite_target()
     url = base_url.rstrip("/") + "/responses"
-    key = json.loads((Path.home() / ".codex/auth.json").read_text())["OPENAI_API_KEY"]
+    key = _cpa_key()
     payload = {
         "model": model,
         "instructions": PROMPT,
@@ -855,8 +832,9 @@ async def _book_speech(browser: ServerConnection) -> None:
     await browser.close(1008, "Invalid book paragraph")
 
 
-async def _edge_audio(browser: ServerConnection, voice: str, text: str) -> None:
-    """将已校验的音色和正文交给 Edge，边合成边发送音频块。"""
+async def _edge_audio(browser: ServerConnection | None, voice: str, text: str) -> int:
+    """返回完整合成的音频字节数。播放时逐块发送，手动检测时仅计数。"""
+    size = 0
     tts = edge_tts.Communicate(
         text,
         voice=f"zh-CN-{voice}Neural",
@@ -865,7 +843,68 @@ async def _edge_audio(browser: ServerConnection, voice: str, text: str) -> None:
     async with aclosing(tts.stream()) as audio:
         async for part in audio:
             if part["type"] == "audio":
-                await browser.send(part["data"])
+                size += len(part["data"])
+                if browser is not None:
+                    await browser.send(part["data"])
+    return size
+
+
+async def _check_model() -> tuple[bool, str]:
+    """用改写凭据读取模型列表，不请求生成，也不把上游响应正文写入日志。"""
+    model, base_url = _rewrite_target()
+    async with (
+        ClientSession(timeout=ClientTimeout(total=10)) as session,
+        session.get(
+            base_url.rstrip("/") + "/models",
+            headers={"Authorization": f"Bearer {_cpa_key()}"},
+            proxy=_speech_proxy(),
+            allow_redirects=False,
+        ) as response,
+    ):
+        if response.status != 200:
+            return False, f"HTTP {response.status}"
+        entries = (await response.json())["data"]
+        found = any(entry["id"] == model for entry in entries)
+        return (
+            found,
+            "HTTP 200，已找到当前模型" if found else "HTTP 200，未列出当前模型",
+        )
+
+
+async def _check_edge() -> tuple[bool, str]:
+    """只发固定短句，等待合成完整结束，空音频不算通过。"""
+    async with asyncio.timeout(20):
+        size = await _edge_audio(None, CONFIG["voice"]["speaker"], "语音测试")
+    return size > 0, f"收到 {size} 字节音频" if size else "未收到音频"
+
+
+async def _test_speech() -> bool:
+    """分别验证模型列表和 Edge 合成。任一失败仍报告另一项结果。"""
+    success = True
+    for name, check in (
+        ("CPA GET /models", _check_model),
+        ("Edge 语音合成", _check_edge),
+    ):
+        started = time.monotonic()
+        try:
+            ok, result = await check()
+        except ClientResponseError as exc:
+            ok, result = False, f"{type(exc).__name__} HTTP {exc.status}"
+        except (
+            ClientError,
+            EdgeTTSException,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
+            ok, result = False, type(exc).__name__
+        elapsed = round((time.monotonic() - started) * 1000)
+        _startup_log(
+            f"{name} {'通过' if ok else '未通过'}，{result} elapsed_ms={elapsed}"
+        )
+        success = success and ok
+    return success
 
 
 def _link_token(path: Path) -> str:
@@ -894,6 +933,11 @@ async def main() -> None:
     parser.add_argument(
         "--check-config", action="store_true", help="检查配置并输出端口，不启动服务"
     )
+    parser.add_argument(
+        "--test-speech",
+        action="store_true",
+        help="查询 CPA 模型列表并让 Edge 合成固定短句，不调用生成接口",
+    )
     parser.add_argument("--install-config", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
@@ -906,6 +950,11 @@ async def main() -> None:
         parser.error(f"config.toml 配置错误，{exc}")
     if args.check_config:
         print(args.port)
+        return
+    if args.test_speech:
+        await _startup_diagnostics()
+        if not await _test_speech():
+            raise SystemExit(1)
         return
     host = CONFIG["server"]["host"]
     default_thread = args.thread or CONFIG["voice"]["scope"]
