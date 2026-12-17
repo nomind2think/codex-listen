@@ -471,7 +471,7 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
             rewrite.assert_awaited_once_with("原回答")
 
     async def test_timeout_falls_back_without_caching_failure(self):
-        """改写超时仅影响本次播放，页面提示后读原文。"""
+        """默认改写超时后，网页和日志显示相同的时限，本次改读原文。"""
         browser = AsyncMock()
         browser.close_code = None
         browser.wait_closed.side_effect = asyncio.Event().wait
@@ -486,9 +486,9 @@ class SmartSpeechTest(unittest.IsolatedAsyncioTestCase):
             await listen._speak(browser, {"key": answer})
         self.assertEqual(
             json.loads(browser.send.await_args.args[0]),
-            {"fallback": True, "text": "原回答", "reason": "CPA 改写超时（25 秒）"},
+            {"fallback": True, "text": "原回答", "reason": "CPA 改写超时（120 秒）"},
         )
-        self.assertIn("CPA 改写超时（25 秒）", log.getvalue())
+        self.assertIn("CPA 改写超时（120 秒）", log.getvalue())
         self.assertFalse(answer.script)
 
     async def test_failed_rewrite_can_skip_instead_of_sending_original(self):

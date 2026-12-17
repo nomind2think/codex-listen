@@ -21,7 +21,7 @@ remember_state = true # 单独记住收听总开关
 provider = "codex" # 沿用本机 Codex 配置的 Responses 地址与凭据
 model = "" # 留空沿用 Codex 模型
 reasoning_effort = "low"
-timeout = 25 # 秒
+timeout = 120 # CPA 改写总超时，单位为秒
 fallback = true # 改写失败时读原文，关闭后跳过该条
 
 [ui]
