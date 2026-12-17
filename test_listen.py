@@ -45,6 +45,7 @@ class PlayerOriginTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(listen.Path, "home", return_value=home),
             patch("sys.argv", ["listen.py", "--port", "8766"]),
+            patch.dict(os.environ, HTTPS_PROXY="", https_proxy=""),
             patch.object(listen, "serve") as serve,
             redirect_stdout(io.StringIO()) as output,
         ):
@@ -330,6 +331,81 @@ class ResponsesTest(unittest.IsolatedAsyncioTestCase):
             f'[model_providers.test]\nbase_url = "{server.make_url("/v1/")}"\n'
         )
         (config / "auth.json").write_text('{"OPENAI_API_KEY":"test-key"}')
+
+    async def test_startup_probes_only_origins_and_hides_credentials(self):
+        """模拟代理接收两次 HEAD。日志仅展示代理地址，不跟随重定向或传递业务凭据。"""
+        received = []
+
+        async def proxy(request):
+            received.append((request.method, request.raw_path, dict(request.headers)))
+            if "edge.invalid" in request.raw_path:
+                return web.Response(status=302, headers={"Location": "/redirect"})
+            return web.Response(status=401)
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", proxy)
+        async with TestServer(app) as server:
+            address = f"http://127.0.0.1:{server.port}"
+            url = f"http://proxy-user:secret@127.0.0.1:{server.port}/private?token=1"
+            with (
+                patch.dict(listen.CONFIG["server"], proxy=url),
+                patch.object(listen, "WSS_URL", "ws://edge.invalid/voice?token=2"),
+                patch.object(
+                    listen,
+                    "_rewrite_target",
+                    return_value=(
+                        "spoken",
+                        "http://cpa-user:secret@cpa.invalid/v1?token=3",
+                    ),
+                ),
+                redirect_stderr(io.StringIO()) as log,
+            ):
+                await listen._startup_diagnostics()
+        self.assertCountEqual(
+            [(method, target) for method, target, _ in received],
+            [("HEAD", "http://edge.invalid/"), ("HEAD", "http://cpa.invalid/")],
+        )
+        for _, _, headers in received:
+            self.assertNotIn("Authorization", headers)
+            self.assertIn("Proxy-Authorization", headers)
+        output = log.getvalue()
+        for part in (
+            address,
+            "TCP 已连接",
+            "CPA HTTP 401",
+            "Edge HTTP 302",
+            "model=spoken",
+            "effort=low",
+            "timeout=120s",
+        ):
+            self.assertIn(part, output)
+        for part in ("secret", "user", "private", "token=", "test-key", ".invalid"):
+            self.assertNotIn(part, output)
+
+    async def test_direct_startup_does_not_probe(self):
+        with (
+            patch.object(listen.asyncio, "open_connection") as connect,
+            patch.object(listen, "ClientSession") as session,
+            redirect_stderr(io.StringIO()) as log,
+        ):
+            await listen._startup_diagnostics()
+        self.assertIn("直连", log.getvalue())
+        self.assertIn("model=test-model", log.getvalue())
+        connect.assert_not_awaited()
+        session.assert_not_called()
+
+    async def test_proxy_failure_does_not_retry_directly(self):
+        with (
+            patch.dict(listen.CONFIG["server"], proxy="http://localhost:7890"),
+            patch.object(
+                listen.asyncio, "open_connection", side_effect=ConnectionRefusedError
+            ),
+            patch.object(listen, "ClientSession") as session,
+            redirect_stderr(io.StringIO()) as log,
+        ):
+            await listen._startup_diagnostics()
+        self.assertIn("ConnectionRefusedError", log.getvalue())
+        session.assert_not_called()
 
     async def test_standalone_request_reads_only_assistant_text(self):
         """只提交本条正文和口语化指令，跳过推理项，按顺序拼接输出文本。"""

@@ -22,11 +22,13 @@ from pathlib import Path
 
 import edge_tts
 from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout
+from edge_tts.constants import WSS_URL
 from edge_tts.exceptions import EdgeTTSException
 from websockets.asyncio.client import ClientConnection, unix_connect
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
+from yarl import URL
 
 import settings
 
@@ -590,15 +592,86 @@ def _speech_proxy() -> str | None:
     )
 
 
+def _rewrite_target() -> tuple[str, str]:
+    """启动检测与实际改写共用模型和服务地址，只有改写时才读取认证文件。"""
+    config = tomllib.loads((Path.home() / ".codex/config.toml").read_text())
+    provider = config["model_providers"][config["model_provider"]]
+    return CONFIG["smart"]["model"] or config["model"], provider["base_url"]
+
+
+def _startup_log(message: str) -> None:
+    print(
+        f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {message} port={CONFIG['server']['port']}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+async def _probe_target(name: str, url: str, proxy: str) -> None:
+    """只请求站点根地址，不带业务凭据。收到 HTTP 响应不代表改写或合成成功。"""
+    started = time.monotonic()
+    try:
+        async with (
+            ClientSession(timeout=ClientTimeout(total=4)) as session,
+            session.head(
+                URL(url).origin().with_path("/"), proxy=proxy, allow_redirects=False
+            ) as response,
+        ):
+            result = f"HTTP {response.status}"
+            if response.status == 407:
+                result += " 代理要求认证"
+    except ClientResponseError as exc:
+        result = f"{type(exc).__name__} HTTP {exc.status}"
+    except (ClientError, OSError, ValueError, TypeError) as exc:
+        # 异常正文可能含代理认证信息或服务地址。
+        result = f"失败 {type(exc).__name__}"
+    elapsed = round((time.monotonic() - started) * 1000)
+    _startup_log(f"代理检测 {name} {result} elapsed_ms={elapsed}")
+
+
+async def _startup_diagnostics() -> None:
+    """网页开始服务后检测一次代理。直连时不探测，检测失败不改变播放路径。"""
+    smart = CONFIG["smart"]
+    try:
+        model, cpa = _rewrite_target()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        model, cpa = smart["model"] or "未知", None
+        _startup_log(f"未读取到 CPA 配置（{type(exc).__name__}）")
+    _startup_log(
+        f"智能改写 model={model} effort={smart['reasoning_effort']} timeout={smart['timeout']}s"
+    )
+    proxy = _speech_proxy()
+    if not proxy:
+        _startup_log("CPA 改写与 Edge 合成使用直连")
+        return
+    try:
+        # 只打印协议、主机和端口，不能把代理账号、路径或查询参数写入日志。
+        address = URL(proxy).origin()
+        if address.scheme not in ("http", "https"):
+            _startup_log("代理检测失败，代理协议不受支持")
+            return
+        _startup_log(f"CPA 改写与 Edge 合成使用代理 {address}")
+        async with asyncio.timeout(3):
+            _, writer = await asyncio.open_connection(address.raw_host, address.port)
+            writer.close()
+            await writer.wait_closed()
+    except (OSError, ValueError) as exc:
+        _startup_log(f"代理检测 TCP 失败 {type(exc).__name__}")
+        return
+    _startup_log("代理检测 TCP 已连接")
+    probes = [_probe_target("Edge", WSS_URL.replace("ws", "http", 1), proxy)]
+    if cpa:
+        probes.append(_probe_target("CPA", cpa, proxy))
+    await asyncio.gather(*probes)
+
+
 async def _rewrite(text: str) -> tuple[str, str]:
     """返回口语稿和可公开的失败原因。只取 CPA 状态码，不转发上游的错误正文。"""
-    home = Path.home() / ".codex"
-    config = tomllib.loads((home / "config.toml").read_text())
-    provider = config["model_providers"][config["model_provider"]]
-    url = provider["base_url"].rstrip("/") + "/responses"
-    key = json.loads((home / "auth.json").read_text())["OPENAI_API_KEY"]
+    model, base_url = _rewrite_target()
+    url = base_url.rstrip("/") + "/responses"
+    key = json.loads((Path.home() / ".codex/auth.json").read_text())["OPENAI_API_KEY"]
     payload = {
-        "model": CONFIG["smart"]["model"] or config["model"],
+        "model": model,
         "instructions": PROMPT,
         "input": text,
         "reasoning": {"effort": CONFIG["smart"]["reasoning_effort"]},
@@ -940,18 +1013,13 @@ async def main() -> None:
         ),
     ):
         probe_path.chmod(0o600)
-        # 只记录选用的网络路径，代理地址可能含有凭据。
-        route_name = "代理" if _speech_proxy() else "直连"
-        print(
-            f"CPA 改写与 Edge 合成使用{route_name}，port={args.port}",
-            file=sys.stderr,
-            flush=True,
-        )
         if chat_enabled:
             print(f"Codex 网页已启动，请使用现有对话书签打开 {origin}/", flush=True)
         else:
             print(f"请在本机浏览器打开 {origin}/#{token}", flush=True)
         print("链接可访问已加载的主会话，请勿分享。按 Ctrl+C 停止服务。", flush=True)
+        # 进入 serve 上下文后已接受连接，异步探测期间网页和播放照常可用。
+        await _startup_diagnostics()
         await server.serve_forever()
 
 

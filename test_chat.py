@@ -76,6 +76,7 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
         with (
             patch("sys.argv", ["listen.py", "--port", "8766", "all"]),
             patch.object(listen.Path, "home", return_value=home),
+            patch.object(listen, "_speech_proxy", return_value=None),
             patch.object(listen, "serve") as serve,
             patch.object(listen, "_chat") as chat,
             patch.object(listen, "_stream") as stream,

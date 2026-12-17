@@ -33,6 +33,8 @@ class BackgroundTest(unittest.TestCase):
                 [str(service.ROOT / f"{action}.sh")],
                 env={
                     "HOME": str(home),
+                    "HTTPS_PROXY": "",
+                    "https_proxy": "",
                     "PATH": f"{home}:{os.environ['PATH']}",
                     "TEST_PYTHON": sys.executable,
                 },

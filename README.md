@@ -46,7 +46,7 @@ cd codex-listen
 - 每个用户安装一个服务。端口依次取自显式传入的 `--port`、本机配置的 `server.port`、旧版安装记录和内置默认值 `8767`。安装脚本把生效端口写入 `~/.config/codex-listen/port`，供管理脚本使用。
 - 固定密钥按端口存入 `~/.codex/codex-listen-端口号.chat.key`，权限为 `600`。换端口会保留原文件，换回原端口时可继续使用原书签。
 - CPA 智能改写和 Edge 语音共用本机代理，优先使用 `server.proxy`，留空时依次读取 `HTTPS_PROXY` 和 `https_proxy`。都未配置时直连。该设置也适用于 HTTP 的 CPA 地址，此时代理能看到认证头和正文，请仅使用可信代理。代理连接失败时不会自动切换到直连。
-- systemd 服务可读取 `~/.config/codex-listen/environment`，无 systemd 的 WSL 后台进程继承启动终端中已导出的变量。修改代理后运行 `./restart.sh`，可用 `grep 'CPA 改写与 Edge 合成' ~/codex-listen.log | tail -1` 检查 WSL 后台进程选用的是代理还是直连。
+- systemd 服务可读取 `~/.config/codex-listen/environment`，无 systemd 的 WSL 后台进程继承启动终端中已导出的变量。修改代理后运行 `./restart.sh`。
 - 迁移已有的旧版服务时，先确认原端口和密钥文件，再在目标仓库执行 `./install.sh --port 8766`（以原端口为准）。此操作会改写用户服务的启动路径并重启播放器。
 
 需要找回书签时，在对应机器的私有终端执行以下命令。
@@ -95,6 +95,19 @@ uv run --offline --script listen.py --check-config
 5. 选 Edge 音色时，朗读文本发给微软合成。项目名和会话名默认不读，启用 `voice.announce_project` 或 `voice.announce_session` 后，对应名称会在改写完成后加入朗读文本。只用本机中文语音和直接朗读可以避免这两项外发。与公网 CPA 对话仍需联网。
 
 智能朗读时，「收听」页自动显示当前朗读稿。在「对话」页点击回答下方的「朗读稿」可展开或收起，改写失败并回退时标为「原文朗读」。查看稿件不会播放语音或额外调用模型。当前标签页在内存中保留最近 100 条，刷新或关闭页面后清空。
+
+### 查看代理检测结果
+
+启动日志显示改写模型、推理强度、超时和代理地址（仅协议、主机和端口）。无 systemd 的 WSL 可在重启后执行以下命令，查看最近一轮检测结果。
+
+```bash
+awk '/智能改写 model=/{out=""} /智能改写 model=|CPA 改写与 Edge 合成|代理检测/{out=out $0 ORS} END{printf "%s",out}' ~/codex-listen.log
+```
+
+配置代理后，每次启动都先检查代理 TCP 端口（最多 3 秒）。连通后经代理向 CPA 和 Edge 语音站点的根地址各发一次 HEAD（并行，各最多 4 秒），即使尚未开启收听也会检查。检测沿用代理认证，不发送 CPA 密钥、对话或书籍，不跟随重定向，不调用模型或语音合成。直连时跳过检测。
+
+- TCP 失败时先检查代理地址、端口和 WSL 到宿主机的网络。
+- HTTP 401、404 或 405 表示收到了 HTTP 响应，根地址可能要求认证或不支持 HEAD。407 表示代理要求认证。检测不能确认模型生成速度或语音合成是否正常。
 
 ### 排查智能朗读回退
 
